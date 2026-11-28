@@ -6,7 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, WebContentsView, Menu, Notification, Tray, dialog, ipcMain, nativeImage, nativeTheme, net, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, Menu, Notification, Tray, dialog, ipcMain, nativeImage, nativeTheme, net, powerMonitor, safeStorage, session, shell } = require('electron');
 const { Medidor, apagarPastaAntiga } = require('./medidor');
 const quedas = require('./quedas');
 const { Guarda } = require('./guarda');
@@ -15,6 +15,7 @@ const { Extensao, ID: ID_EXTENSAO } = require('./extensao');
 const { Extensoes } = require('./extensoes');
 const { LigarLeitura } = require('./ligacao');
 const config = require('./config');
+const jogos = require('./jogos');
 const copia = require('./copia');
 
 const ARGS = process.argv.slice(1);
@@ -52,10 +53,15 @@ const QUADROS = Number((ARGS.find((a) => a.startsWith('--quadros=')) || '').spli
 // Experimento: --sem-extensao=conta3,conta4 abre essas contas do Huntera sem a extensão do HuntDesk, para comparar a
 // memória com as que têm. Elas não mandam dados para o app do HuntDesk enquanto isso.
 const SEM_EXTENSAO = new Set((ARGS.find((a) => a.startsWith('--sem-extensao=')) || '').split('=')[1]?.split(',').filter(Boolean) || []);
-// A conta leva a extensão do HuntDesk: é do Huntera e não está no experimento acima.
-const comExtensao = (id, url) => config.ehHuntera(url) && !SEM_EXTENSAO.has(id);
+// A conta leva a extensão do HuntDesk: é de um jogo que ela lê (jogos.js) e não está no experimento acima.
+const comExtensao = (id, url) => jogos.temLeitura(url) && !SEM_EXTENSAO.has(id);
 
 let cfg = config.carregar(); // contas, pastas e telas (config.json)
+// Economia forte (fechar a conta que ficou caçando fora): programada em 18/11, EM ESPERA a pedido do dono (28/11) — não
+// vai para versão lançada sem o OK dele. Fica desligada; só o autoteste (ou --economia-forte) a liga, para o trabalho não
+// se perder. Desligada, nenhuma conta fica marcada como fechada por ela.
+const ECONOMIA_FORTE = AUTOTESTE || ARGS.includes('--economia-forte');
+if (!ECONOMIA_FORTE) for (const c of cfg.contas) c.fora = false;
 // Modo econômico: o modo do Chrome para computador fraco (menos memória, imagem um pouco mais simples). Só vale ao abrir o
 // programa, por isso trocar nas Configurações reinicia.
 const ECONOMICO = cfg.economico || ARGS.includes('--economico');
@@ -72,13 +78,17 @@ let janelaHuntDesk = null;
 let janelaBoasVindas = null;
 let appVista = null; // o site do app do HuntDesk, dentro da janela (ver vistaDoApp)
 let mostrandoApp = false; // true = o app do HuntDesk está na janela, no lugar das contas
+let appModo = null; // 'cheio' (o app inteiro) ou 'aovivo' (só a tela Ao vivo, na célula das contas no Ao vivo)
+let appCss = null; // o CSS do Ao vivo posto no app (promessa da chave), para tirar ao voltar ao app inteiro
+let paginaDoApp = null; // onde o app inteiro estava (o #endereço) antes de virar o Ao vivo; o cartão volta para lá
+let appEstado = null; // 'carregando', 'ok' ou 'erro'; null = o app ainda não abriu
 const APP_HUNTDESK = 'https://app.huntdesk.com.br/';
 // Marca no user agent só da vista do app, para o site saber que está dentro do navegador (e trocar os primeiros passos,
 // que mandam instalar a extensão). É só um aviso de cortesia: qualquer um pode imitar, então não vale como prova de nada.
 const MARCA_APP = 'HuntDeskNavegador/' + app.getVersion();
 let origemApp = new URL(APP_HUNTDESK).origin; // de onde o site pode pedir para ligar a leitura (o autoteste troca por um local)
 let ligacao = null; // conexão em um passo (ver ligacao.js)
-const respostasTeste = { perguntas: [], aceitar: false, arquivoCopia: null, pastaExtensao: null, avisos: [] }; // no autoteste, a pergunta ao jogador (e o arquivo da cópia) vêm daqui
+const respostasTeste = { perguntas: [], aceitar: false, arquivoCopia: null, pastaExtensao: null, avisos: [], statusHuntera: null, perguntasStatus: 0, parado: 0, sessao: null }; // no autoteste, a pergunta ao jogador (e o arquivo da cópia) vêm daqui
 const avisosAbertos = new Set(); // notificações do Windows na tela (sem referência, o Windows as perde)
 let area = null; // espaço das contas (entre a lateral e a barra de baixo), informado pela própria barra
 let foco = null; // última conta clicada: o F5 recarrega só ela
@@ -119,6 +129,7 @@ function permitir(wc, permissao, responder) {
 
 function ligarConta(c) {
   if (vivas.has(c.id)) return;
+  c.fora = false; // a economia forte acaba quando o jogador abre a conta de novo
   const particao = 'persist:' + c.id; // "persist:" = cookies e login guardados entre aberturas, um cofre por conta
   const ses = session.fromPartition(particao);
   ses.setPermissionRequestHandler(permitir);
@@ -152,6 +163,7 @@ function ligarConta(c) {
   });
   wc.on('did-navigate', (e, url) => {
     porZoom(c.id); // o Chrome guarda o zoom por site: ao trocar de site, a conta voltaria a 100%
+    if (v.previa) return; // a página de passagem que devolve o login guardado (devolverSessao) não conta
     vigiarEndereco(c.id, url);
     const site = config.siteDe(url);
     if (site && site !== v.site) { v.site = site; enviarEstado(); }
@@ -182,9 +194,159 @@ function ligarConta(c) {
     ...extensoesDa(c.id).map((x) => terceiros.naConta(ses, x)),
     ...(!TESTE && comExtensao(c.id, c.url) ? [extensao.naConta(ses, cfg.huntdesk)] : []),
   ]);
-  if (TESTE) wc.loadFile(PAGINA_TESTE, { query: { conta: c.nome, vazar: CENARIO === 'guarda' ? 'sempre' : 'desenho' } });
-  else prontas.then(() => { if (!wc.isDestroyed()) wc.loadURL(c.url); });
+  const abrir = () => {
+    if (wc.isDestroyed()) return;
+    if (TESTE) wc.loadFile(PAGINA_TESTE, { query: { conta: c.nome, vazar: CENARIO === 'guarda' ? 'sempre' : 'desenho' } });
+    else wc.loadURL(c.url);
+  };
+  // O e-mail já usado aparece como sugestão no campo de login (cada página nova recebe o script de novo).
+  wc.on('dom-ready', () => porSugestoes(c.id));
+  (TESTE ? Promise.resolve() : prontas).then(() => devolverSessao(c, v, wc)).then(abrir);
   medidor.evento(c.id, 'ligada');
+}
+
+// ---------- login que o site guarda só na aba (sessionStorage) ----------
+// Alguns jogos (jogos.js, `sessao`) guardam o login só no sessionStorage, que o Chrome apaga ao fechar a aba (só o
+// "continuar de onde parou" devolve). O navegador faz o mesmo que o Chrome: guarda o sessionStorage da conta a cada 20 s,
+// ao desligar e ao sair, cifrado pelo Windows (só este usuário deste PC abre) na pasta de dados, e devolve ao abrir,
+// antes de o site carregar. Nunca aparece na tela, nem vai na cópia das configurações. Não mexe no jogo: é o próprio
+// site que, achando o login, entra como entraria no Chrome. Pedido do dono, 28/11 (PokeIdleWorld).
+const MUNDO_SESSAO = 1001; // lido num mundo à parte da página: o site não vê
+const SESSAO_A_CADA = TESTE ? 1000 : 20 * 1000;
+const pastaSessoes = () => path.join(app.getPath('userData'), 'sessoes');
+const arquivoSessao = (id) => path.join(pastaSessoes(), id + '.bin');
+const comSessao = (c) => !!c && (TESTE ? respostasTeste.sessao === c.id : jogos.guardaSessao(c.url));
+const ultimaSessao = new Map(); // conta → o que foi gravado por último (não grava de novo o mesmo)
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+const origemDe = (url) => { try { return new URL(url).origin; } catch (e) { return null; } };
+
+function lerSessao(id) {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return null;
+    const d = JSON.parse(safeStorage.decryptString(fs.readFileSync(arquivoSessao(id))));
+    return d && typeof d.origem === 'string' && d.itens && typeof d.itens === 'object' ? d : null;
+  } catch (e) {
+    return null; // sem arquivo, ou de outro usuário do Windows: abre sem
+  }
+}
+function apagarSessao(id) {
+  ultimaSessao.delete(id);
+  try { fs.rmSync(arquivoSessao(id), { force: true }); } catch (e) { /* já não existe */ }
+}
+async function guardarSessao(id, wc) {
+  const c = conta(id);
+  if (!comSessao(c) || !wc || wc.isDestroyed()) return;
+  const origem = origemDe(wc.getURL());
+  if (!origem || (!TESTE && origem !== origemDe(c.url))) return; // só o do site do jogo
+  let texto;
+  try {
+    texto = await wc.executeJavaScriptInIsolatedWorld(MUNDO_SESSAO, [{ code: 'JSON.stringify(Object.fromEntries(Object.entries(sessionStorage)))' }]);
+  } catch (e) { return; }
+  // Removida (ou com o site trocado) enquanto lia: não grava.
+  if (typeof texto !== 'string' || texto.length > 2e6 || !comSessao(conta(id)) || !safeStorage.isEncryptionAvailable()) return;
+  const dados = JSON.stringify({ origem, itens: JSON.parse(texto) });
+  if (ultimaSessao.get(id) === dados) return;
+  try {
+    fs.mkdirSync(pastaSessoes(), { recursive: true });
+    fs.writeFileSync(arquivoSessao(id) + '.tmp', safeStorage.encryptString(dados));
+    fs.renameSync(arquivoSessao(id) + '.tmp', arquivoSessao(id));
+    ultimaSessao.set(id, dados);
+  } catch (e) { /* tenta de novo na próxima vez */ }
+}
+const guardarSessoes = () => Promise.race([
+  Promise.all([...vivas].filter(([id]) => comSessao(conta(id))).map(([id, v]) => guardarSessao(id, v.view.webContents))),
+  esperar(1500),
+]);
+// Antes de abrir o jogo, uma página de passagem do mesmo site (o robots.txt, leve e sem o jogo) recebe o sessionStorage
+// guardado; a página do jogo, aberta em seguida na mesma aba, já o encontra.
+function devolverSessao(c, v, wc) {
+  const s = comSessao(c) ? lerSessao(c.id) : null;
+  if (!s || !Object.keys(s.itens).length || (!TESTE && s.origem !== origemDe(c.url))) return Promise.resolve();
+  return new Promise((pronto) => {
+    let feito = false;
+    const fim = () => { if (feito) return; feito = true; v.previa = false; pronto(); };
+    v.previa = true;
+    wc.once('did-finish-load', () => {
+      const code = `(() => { const d = ${JSON.stringify(s.itens)}; for (const k of Object.keys(d)) sessionStorage.setItem(k, String(d[k])); })()`;
+      wc.executeJavaScriptInIsolatedWorld(MUNDO_SESSAO, [{ code }]).catch(() => {}).finally(() => {
+        medidor.evento(c.id, 'login da aba devolvido');
+        fim();
+      });
+    });
+    setTimeout(fim, 8000); // a página de passagem não abriu: segue sem
+    if (wc.isDestroyed()) return fim();
+    if (TESTE) wc.loadFile(PAGINA_TESTE, { query: { conta: c.nome, previa: '1' } });
+    else wc.loadURL(s.origem + '/robots.txt');
+  });
+}
+
+// ---------- sugestão do e-mail (ou usuário) já usado no login ----------
+// O Electron não tem o preenchimento automático do Chrome. O navegador lembra o e-mail ou usuário que o jogador enviou no
+// login de cada conta (até 5) e o oferece no campo, numa lista do próprio Chrome (<datalist>): ao clicar no campo, ele
+// aparece para escolher. NUNCA a senha: o campo de senha não é lido. Quem escolhe e entra é sempre o jogador (regra 1):
+// nada é preenchido nem enviado sozinho. A lista fica só no config.json deste PC; a cópia das configurações não a leva.
+// Pedido do dono, 28/11: "só o e-mail salvo então, sem senha".
+const MUNDO_LOGIN = 1002; // o script roda num mundo à parte: o site não vê as variáveis dele
+const SCRIPT_LOGIN = `(() => {
+  const h = window.__hdLogin || (window.__hdLogin = { enviado: null, sug: [] });
+  const campo = () => {
+    if (!document.querySelector('input[type=password]')) return null;
+    const ok = (i) => i && !i.disabled && i.type !== 'hidden' && i.type !== 'password';
+    const direto = [...document.querySelectorAll('input[type=email], input[autocomplete~=username], input[autocomplete~=email]')].find(ok);
+    if (direto) return direto;
+    return [...document.querySelectorAll('input[type=text], input:not([type])')].find((i) => ok(i)
+      && /user|mail|login|usu[aá]rio|nick|conta|account/i.test([i.name, i.id, i.placeholder, i.getAttribute('aria-label'), i.getAttribute('autocomplete')].join(' '))) || null;
+  };
+  h.por = () => {
+    const c = campo();
+    if (!c) return false;
+    let dl = document.getElementById('huntdesk-sugestoes');
+    if (!h.sug.length) { if (dl) dl.remove(); if (c.getAttribute('list') === 'huntdesk-sugestoes') c.removeAttribute('list'); return true; }
+    if (!dl) { dl = document.createElement('datalist'); dl.id = 'huntdesk-sugestoes'; (document.body || document.documentElement).appendChild(dl); }
+    if ([...dl.options].map((o) => o.value).join('|') !== h.sug.join('|')) {
+      dl.replaceChildren(...h.sug.map((s) => { const o = document.createElement('option'); o.value = s; return o; }));
+    }
+    if (c.getAttribute('list') !== 'huntdesk-sugestoes') c.setAttribute('list', 'huntdesk-sugestoes');
+    return true;
+  };
+  if (!h.ouvindo) {
+    h.ouvindo = true;
+    const pegar = () => { const c = campo(); if (c && c.value.trim()) h.enviado = c.value.trim().slice(0, 120); };
+    document.addEventListener('submit', pegar, true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Enter') pegar(); }, true);
+    document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('button, input[type=submit], [role=button]')) pegar(); }, true);
+  }
+})()`;
+// Dá ao script da página a lista da conta e põe a sugestão no campo (se a página tem um login).
+function porSugestoes(id) {
+  const v = vivas.get(id);
+  const c = conta(id);
+  if (!v || !c || v.previa || v.view.webContents.isDestroyed()) return;
+  const wc = v.view.webContents;
+  wc.executeJavaScriptInIsolatedWorld(MUNDO_LOGIN, [{ code: SCRIPT_LOGIN },
+    { code: `window.__hdLogin.sug = ${JSON.stringify(c.usuarios || [])}; window.__hdLogin.por();` }]).catch(() => {});
+}
+// A cada 4 s: o que o jogador enviou no login entra na lista da conta, e o campo que apareceu depois (sites que montam o
+// login sem trocar de página) ganha a sugestão.
+function conferirLogins() {
+  for (const [id, v] of vivas) {
+    const wc = v.view.webContents;
+    if (v.previa || wc.isDestroyed()) continue;
+    wc.executeJavaScriptInIsolatedWorld(MUNDO_LOGIN, [{ code: '(() => { const h = window.__hdLogin; if (!h || !h.por) return { sem: true }; h.por(); const e = h.enviado; h.enviado = null; return { e }; })()' }])
+      .then((r) => {
+        if (!r) return;
+        if (r.sem) return porSugestoes(id);
+        const c = conta(id);
+        if (!c || typeof r.e !== 'string' || !r.e.trim() || r.e.length > 120) return;
+        const antes = (c.usuarios || []).join('\n');
+        c.usuarios = [r.e, ...(c.usuarios || []).filter((u) => u.toLowerCase() !== r.e.toLowerCase())].slice(0, 5);
+        if (c.usuarios.join('\n') === antes) return;
+        medidor.evento(id, 'e-mail do login lembrado para sugestão');
+        config.salvar(cfg);
+        porSugestoes(id);
+        enviarEstado();
+      }).catch(() => {});
+  }
 }
 
 // O zoom guardado da conta vale para a página dela (cada conta tem o próprio cofre, então uma não muda a outra).
@@ -198,23 +360,94 @@ function porZoom(id) {
 
 // Conta que pediu login ou saiu do jogo: marca na lateral e, se ela estava no jogo, avisa no Windows. Olha só o endereço
 // da página; nunca lê nem mexe no jogo, e nunca entra nem volta sozinho (quem faz isso é sempre o jogador).
-const PEDIDOS = { login: 'pediu login', personagem: 'saiu para a escolha de personagem' };
+const PEDIDOS = { login: 'pediu login', personagem: 'saiu para a escolha de personagem', manutencao: 'saiu do jogo: o jogo está em manutenção', voltou: 'o jogo voltou' };
 function vigiarEndereco(id, url) {
   const v = vivas.get(id);
   const c = conta(id);
   if (!v || !c) return;
   const diz = config.oQueOEnderecoDiz(url);
   if (diz === 'jogo') v.estevesNoJogo = true;
-  const pede = diz === 'login' || diz === 'personagem' ? diz : null;
+  let pede = ['login', 'personagem', 'manutencao'].includes(diz) ? diz : null;
+  // Recarregar a tela de personagens depois da volta não faz a conta "entrar em manutenção" de novo.
+  if (pede === 'manutencao' && v.pede === 'voltou') pede = 'voltou';
   if (pede === v.pede) return;
   v.pede = pede;
+  v.pedeDesde = pede ? Date.now() : null; // a economia forte conta o tempo parado na lista de personagens
+  // Só quem saiu do jogo para a lista (onde o jogador escolhe deixar caçando) conta para a economia forte: a conta que
+  // acabou de abrir e ainda espera o Jogar não fecha (visto na cópia de teste do dono, 19/11).
+  v.saiuDoJogo = pede === 'personagem' && !!v.estevesNoJogo;
   if (pede) {
     medidor.evento(id, PEDIDOS[pede]);
+    // Jogo que diz pelo site quando abre de novo (jogos.js): um aviso só para todas as contas dele, junto com a volta.
+    if (pede === 'manutencao' && cfg.avisoVolta && jogos.statusDe(c.url)) vigiarVolta(jogos.statusDe(c.url));
     // Abrindo já na tela de login (o programa acabou de abrir) não avisa no Windows: a marca na lateral basta.
-    if (v.estevesNoJogo) notificar(`A ${c.nome} ${PEDIDOS[pede]}`, 'O HuntDesk não entra sozinho. Clique para ver a conta.', id);
+    else if (v.estevesNoJogo) notificar(`A ${c.nome} ${PEDIDOS[pede]}`, 'O HuntDesk não entra sozinho. Clique para ver a conta.', id);
     v.estevesNoJogo = false;
   }
   enviarEstado();
+}
+
+// ---------- volta do jogo (server save / atualização) ----------
+// Enquanto alguma conta de um jogo está fora por manutenção, pergunta ao site dele se o jogo já abriu (o endereço vem de
+// jogos.js; hoje só o Huntera tem): uma vez por minuto, uma pergunta só para todas as contas daquele jogo, sem login nem
+// cookies (o endereço é público; a tela de personagens do próprio Huntera pergunta o mesmo a cada 15 s). Quando abre,
+// só avisa: quem clica em Jogar é sempre o jogador.
+const MINUTO_VOLTA = TESTE ? 300 : 60 * 1000;
+const LIMITE_VOLTA = 6 * 60 * 60 * 1000; // depois disso desiste (o jogador ainda vê a marca na conta)
+const voltas = new Map(); // endereço de status → { timer, desde, ate, avisouSaida, nome } enquanto pergunta
+
+const esperandoVolta = (status) => [...vivas].filter(([id, v]) => v.pede === 'manutencao' && conta(id)
+  && (status ? jogos.statusDe(conta(id).url) === status : !!jogos.statusDe(conta(id).url))).map(([id]) => id);
+const hora = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+async function perguntarStatus(status) {
+  if (TESTE) { respostasTeste.perguntasStatus++; return respostasTeste.statusHuntera; } // nos testes a resposta vem daqui
+  const r = await net.fetch(status, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(15000) });
+  if (!r.ok) return null;
+  return r.json();
+}
+
+function vigiarVolta(status) {
+  if (!status || voltas.has(status)) return;
+  const id = esperandoVolta(status)[0];
+  voltas.set(status, { timer: null, desde: Date.now(), ate: null, avisouSaida: false, nome: (id && jogos.nomeDe(conta(id).url)) || 'jogo' });
+  conferirVolta(status);
+}
+
+function pararVolta(status) {
+  for (const [s, vt] of [...voltas]) {
+    if (status && s !== status) continue;
+    clearTimeout(vt.timer);
+    voltas.delete(s);
+  }
+  enviarEstado();
+}
+
+async function conferirVolta(status) {
+  const vt = voltas.get(status);
+  if (!vt) return;
+  const esperando = esperandoVolta(status);
+  if (!esperando.length || !cfg.avisoVolta || Date.now() - vt.desde > LIMITE_VOLTA) return pararVolta(status);
+  let s = null;
+  try { s = await perguntarStatus(status); } catch (e) { s = null; } // sem internet ou site fora: tenta no próximo minuto
+  if (voltas.get(status) !== vt) return;
+  if (s && s.maintenance === false) {
+    const agora = esperandoVolta(status);
+    for (const id of agora) { vivas.get(id).pede = 'voltou'; medidor.evento(id, PEDIDOS.voltou); }
+    if (agora.length) notificar(`O ${vt.nome} voltou`, 'Suas contas estão esperando: clique em Jogar. O HuntDesk não entra sozinho.', agora[0]);
+    return pararVolta(status);
+  }
+  if (s && s.maintenance === true) {
+    // A hora que o jogo dá é só uma previsão: ele pode voltar antes ou depois, por isso a pergunta continua.
+    vt.ate = Number.isFinite(s.until) && s.until > Date.now() ? s.until : null;
+    if (!vt.avisouSaida) {
+      vt.avisouSaida = true;
+      const prev = vt.ate ? ` Previsão de volta: ${hora(vt.ate)}.` : '';
+      notificar(`O ${vt.nome} entrou em manutenção`, `As contas saíram do jogo.${prev} O HuntDesk avisa quando ele voltar.`, esperando[0]);
+    }
+    enviarEstado();
+  }
+  vt.timer = setTimeout(() => conferirVolta(status), MINUTO_VOLTA);
 }
 
 function desligarConta(id) {
@@ -223,7 +456,11 @@ function desligarConta(id) {
   guarda.esquecer(id);
   if (v.presa) win.contentView.removeChildView(v.view);
   vivas.delete(id);
-  v.view.webContents.close(); // fecha a página e devolve a memória ao Windows
+  // Fecha a página e devolve a memória ao Windows; no site que guarda o login só na aba, guarda antes (até 1,5 s).
+  const wc = v.view.webContents;
+  const fechar = () => { if (!wc.isDestroyed()) wc.close(); };
+  if (comSessao(conta(id))) Promise.race([guardarSessao(id, wc), esperar(1500)]).finally(fechar);
+  else fechar();
   medidor.evento(id, 'desligada');
 }
 
@@ -250,12 +487,28 @@ function contasDoAtual() {
 }
 // Quem aparece agora: as contas ligadas da tela escolhida (nenhuma com o app do HuntDesk na janela).
 const naTela = () => (mostrandoApp ? [] : contasDoAtual().filter((id) => vivas.has(id)));
+// Economia da pasta (3ª versão do Ao vivo, pedido do dono em 17/11: "poderia ser por pasta"). Ligada e com a pasta
+// inteira na tela (clique no nome dela), as contas de jogo que o HuntDesk lê viram um Ao vivo só, grande, no lugar dos
+// jogos; numa pasta sem Ao vivo, fica uma tela por vez (a última que o jogador viu). Clicar numa conta mostra o jogo
+// dela, como sempre. Os jogos que saem da janela continuam abertos e lendo, com o freio (como uma conta em outra tela).
+// Só muda o que aparece na janela: nada é feito dentro do jogo.
+// `ausente` é a Economia sozinha (Configurações → Desempenho): vale para todas as pastas enquanto o jogador está parado
+// e some quando ele volta, com cada pasta como estava.
+let ausente = false;
+const ultimaTela = new Map(); // pasta → a última tela que o jogador viu nela (a "da vez" na Economia sem Ao vivo)
+function telaDaVez(p) {
+  const t = p.telas.find((x) => x.id === ultimaTela.get(p.id) && x.contas.some((id) => vivas.has(id)))
+    || p.telas.find((x) => x.contas.some((id) => vivas.has(id)));
+  return t ? t.contas.filter((id) => vivas.has(id)) : [];
+}
 
 // Troca a tela (e sai do app do HuntDesk); conta desligada que ela mostra liga.
 function ver(pasta, tela) {
   mostrandoApp = false;
   cfg.atual = { pasta, tela };
-  for (const id of contasDoAtual()) { const c = conta(id); if (c && !vivas.has(id)) { c.ligada = true; ligarConta(c); } }
+  if (tela !== 'todas') ultimaTela.set(pasta, tela);
+  // A conta fechada pela economia forte só abre com o clique nela (na tela dela), nunca com o clique na pasta.
+  for (const id of contasDoAtual()) { const c = conta(id); if (c && !vivas.has(id) && !(tela === 'todas' && c.fora)) { c.ligada = true; ligarConta(c); } }
 }
 // Depois de tirar telas ou pastas: se a escolhida sumiu, fica a primeira tela da pasta (ou a pasta inteira).
 function corrigirAtual() {
@@ -287,12 +540,25 @@ function arrumar() {
   // Até a barra informar o espaço, conta com a lateral (220 px aberta, 64 recolhida) e a barra de baixo (36 px).
   const lat = cfg.visual.lateral ? 220 : 64;
   const a = area || { x: lat, y: 0, width: largura - lat, height: altura - 36 };
-  const ids = naTela();
+  // Economia da pasta, com a pasta inteira na tela (ou a Economia sozinha, com qualquer tela dela): as contas com Ao vivo
+  // dividem uma célula só, do tamanho da área (uma vista do app para todas: cada uma gasta perto de 500 MB); sem Ao vivo,
+  // só a tela da vez. As outras ficam por trás.
+  // As contas fechadas pela economia forte continuam no Ao vivo (o app mostra a última leitura delas).
+  let ids = naTela();
+  let doAoVivo = [];
+  const p = pastaDe(cfg.atual.pasta);
+  const daPasta = p ? p.telas.flatMap((t) => t.contas).filter((id) => vivas.has(id) || (conta(id) || {}).fora) : [];
+  if (!mostrandoApp && daPasta.length && ((cfg.atual.tela === 'todas' && p.economia) || ausente)) {
+    doAoVivo = daPasta.filter((id) => jogos.temAoVivo(conta(id).url));
+    ids = doAoVivo.length ? [doAoVivo[0]] : cfg.atual.tela === 'todas' ? telaDaVez(p) : ids;
+  }
   const caixas = grade(ids.length, Math.max(0, a.width - 2 * VAO), Math.max(0, a.height - 2 * VAO));
-  celulas = ids.map((id, i) => ({ id, ...caixas[i], x: caixas[i].x + a.x + VAO, y: caixas[i].y + a.y + VAO }));
-  // Com uma conta só, a lateral já diz qual é: o jogo usa o quadro inteiro. Com várias, a faixa diz qual é qual.
+  celulas = ids.map((id, i) => ({ id, ...caixas[i], x: caixas[i].x + a.x + VAO, y: caixas[i].y + a.y + VAO,
+    ...(id === doAoVivo[0] ? { aoVivo: true, ids: doAoVivo } : {}) }));
+  // Com uma conta só, a lateral já diz qual é: o jogo usa o quadro inteiro. Com várias, a faixa diz qual é qual. A célula
+  // do Ao vivo segue a mesma regra, sem botão (pedido do dono, 16/11: "muito botão").
   const faixa = celulas.length > 1 ? FAIXA : 0;
-  const ficam = new Set(ids);
+  const ficam = new Set(celulas.filter((cel) => !cel.aoVivo).map((cel) => cel.id));
   for (const [id, v] of vivas) {
     if (v.presa && !ficam.has(id)) {
       win.contentView.removeChildView(v.view);
@@ -301,6 +567,7 @@ function arrumar() {
     }
   }
   for (const cel of celulas) {
+    if (cel.aoVivo) continue;
     const v = vivas.get(cel.id);
     if (!v.presa) {
       win.contentView.addChildView(v.view);
@@ -311,15 +578,57 @@ function arrumar() {
     v.view.setBounds({ x: cel.x + 1, y: cel.y + 1 + faixa, width: Math.max(0, cel.width - 2), height: Math.max(0, cel.height - 2 - faixa) });
     v.view.setVisible(v.estado !== 'caiu');
   }
-  // O app do HuntDesk ocupa o espaço todo das contas; fora dele, sai da janela e continua aberto.
-  if (mostrandoApp) {
-    const vista = vistaDoApp();
+  // O app do HuntDesk ocupa o espaço todo das contas; no Ao vivo, só a célula dele; fora disso, sai da janela e continua
+  // aberto.
+  const celAoVivo = celulas.find((cel) => cel.aoVivo);
+  if (mostrandoApp || celAoVivo) {
+    const vista = vistaDoApp(mostrandoApp ? null : 'aovivo');
+    modoDoApp(mostrandoApp ? 'cheio' : 'aovivo');
     if (!win.contentView.children.includes(vista)) win.contentView.addChildView(vista);
-    vista.setBounds({ x: a.x, y: a.y, width: Math.max(0, a.width), height: Math.max(0, a.height) });
+    const b = mostrandoApp ? a : { x: celAoVivo.x + 1, y: celAoVivo.y + 1 + faixa, width: celAoVivo.width - 2, height: celAoVivo.height - 2 - faixa };
+    vista.setBounds({ x: b.x, y: b.y, width: Math.max(0, b.width), height: Math.max(0, b.height) });
   } else if (appVista && win.contentView.children.includes(appVista)) {
     win.contentView.removeChildView(appVista);
   }
   enviarEstado();
+}
+
+// Economia sozinha: depois de 5 ou 15 min sem mexer no mouse e no teclado (do Windows todo, não só do HuntDesk), todas
+// as pastas ficam na Economia; ao mexer de novo, cada uma volta como estava. Só troca o que aparece na janela.
+function ficarAusente(sim) {
+  if (ausente === !!sim) return;
+  ausente = !!sim;
+  medidor.evento('janela', ausente ? 'Economia sozinha: jogador parado' : 'Economia sozinha: jogador voltou');
+  arrumar();
+}
+// Economia forte (desenho aprovado pelo dono em 18/11): com a Economia da pasta ligada, a conta de jogo com Ao vivo que
+// fica 1 min parada na lista de personagens é fechada, como no Desligar. No próprio jogo, o jogador escolheu ali deixar
+// o personagem caçando enquanto está fora (o HuntDesk nunca clica em nada no jogo); o XP e o loot desse tempo entram
+// quando ele volta (teste do dono, 18/11). A conta fica marcada `fora` e só abre de novo com o clique do jogador nela:
+// nem a pasta, nem o abrir do programa, nem o HuntDesk de tempos em tempos a reabrem.
+const FECHAR_NA_LISTA = TESTE ? 1500 : 60 * 1000;
+function conferirFechar() {
+  if (!ECONOMIA_FORTE) return;
+  let fechou = false;
+  for (const [id, v] of [...vivas]) {
+    const c = conta(id);
+    const a = telaDaConta(id);
+    if (!c || !a || v.pede !== 'personagem' || !v.saiuDoJogo || !v.pedeDesde || Date.now() - v.pedeDesde < FECHAR_NA_LISTA) continue;
+    if (!(a.p.economia || ausente) || !jogos.temAoVivo(c.url)) continue;
+    c.ligada = false;
+    c.fora = true;
+    desligarConta(id);
+    medidor.evento(id, 'fechada pela economia forte (1 min na lista de personagens)');
+    fechou = true;
+  }
+  if (fechou) { config.salvar(cfg); arrumar(); }
+}
+function conferirParado() {
+  const min = config.ECONOMIA_SOZINHA[cfg.economiaSozinha] || 0;
+  const parado = TESTE ? respostasTeste.parado : powerMonitor.getSystemIdleTime();
+  if (!min) ficarAusente(false);
+  else if (parado >= min * 60) ficarAusente(true);
+  else if (parado < 30) ficarAusente(false);
 }
 
 // ---------- janelinhas ----------
@@ -433,7 +742,7 @@ function novaConta({ nome, url, pasta }) {
   if (sitesDa(p).size && !sitesDa(p).has(site)) {
     p = cfg.pastas.find((q) => { const s = sitesDa(q); return s.size === 1 && s.has(site); });
     if (!p) {
-      p = { id: 'pasta' + cfg.proximaPasta++, nome: config.nomeValido(site, 'Pasta nova'), aberta: true, telas: [] };
+      p = { id: 'pasta' + cfg.proximaPasta++, nome: config.nomeValido(site, 'Pasta nova'), aberta: true, economia: false, telas: [] };
       cfg.pastas.push(p);
     }
   }
@@ -464,6 +773,7 @@ function removerConta(id) {
   // Apaga o login e os dados guardados desta conta; o número dela nunca é reaproveitado.
   const ses = session.fromPartition('persist:' + id);
   ses.clearStorageData().then(() => ses.clearCache()).catch(() => {});
+  apagarSessao(id); // e o login guardado da aba, se o site usa
   medidor.evento(id, 'removida');
 }
 
@@ -533,7 +843,7 @@ async function abrirHuntDesk() {
 // e o clique numa tela volta ao jogo. O login dele fica num cofre próprio, separado das contas do jogo. Só abre páginas
 // do huntdesk.com.br; link para outro site vai para o navegador padrão do Windows. Depois de aberto, fica aberto (fora
 // da tela, como uma conta), para não pedir login nem recarregar a cada troca.
-function vistaDoApp() {
+function vistaDoApp(tela) {
   if (appVista) return appVista;
   const particao = 'persist:app-huntdesk';
   const ses = session.fromPartition(particao);
@@ -554,11 +864,54 @@ function vistaDoApp() {
   wc.on('will-redirect', (e) => { if (e.isMainFrame && !doHuntDesk(e.url)) { e.preventDefault(); fora(e.url); } });
   wc.on('before-input-event', (e, input) => atalho(e, input, 'app'));
   wc.on('focus', fecharSobre);
+  // Se está carregando, aberto ou com erro: a faixa do Ao vivo diz.
+  const estadoApp = (e) => { if (appEstado !== e) { appEstado = e; enviarEstado(); } };
+  wc.on('did-start-loading', () => estadoApp('carregando'));
+  wc.on('did-finish-load', () => estadoApp('ok'));
+  // Página nova (abriu, recarregou, o app se atualizou): o CSS posto antes some com a página velha; põe de novo.
+  wc.on('dom-ready', () => { appCss = null; aplicarModoDoApp(); });
+  wc.on('did-fail-load', (e, codigo, descricao, url, principal) => { if (principal && codigo !== -3) estadoApp('erro'); });
+  wc.on('render-process-gone', () => estadoApp('erro'));
   // Nos testes não há internet: abre a página de teste no lugar do site.
-  if (TESTE) wc.loadFile(PAGINA_TESTE, { query: { conta: 'App do HuntDesk' } });
-  else wc.loadURL(APP_HUNTDESK);
+  if (tela === 'aovivo') paginaDoApp = ''; // aberto pelo Ao vivo: o cartão mostra o começo do app, como antes
+  if (TESTE) wc.loadFile(PAGINA_TESTE, { query: { conta: 'App do HuntDesk' }, hash: tela || '' });
+  else wc.loadURL(APP_HUNTDESK + (tela ? '#' + tela : ''));
   medidor.evento('programa', 'app do HuntDesk aberto');
   return appVista;
+}
+
+// O app na célula do Ao vivo mostra só a tela Ao vivo, sem o menu (como o "Tela cheia" do próprio app); no espaço todo,
+// volta a ser o app inteiro. Isso só mexe no jeito de mostrar o site do HuntDesk, nunca no jogo.
+// Também somem os botões do próprio Ao vivo (manter a tela acesa, tela cheia): só os números.
+const CSS_AO_VIVO = '.sidebar, .topbar, .bottom-nav, .lv-ctrls { display: none !important; } .app { grid-template-columns: 1fr !important; } #view { max-width: none; }';
+function modoDoApp(modo) {
+  if (!appVista || appModo === modo) return;
+  appModo = modo;
+  aplicarModoDoApp();
+}
+// Aplica já, mesmo com a página carregando (antes esperava o fim do carregamento e, com partes do site ainda chegando,
+// o menu ficava à vista: visto pelo dono na cópia de teste de 16/11); o dom-ready põe de novo na página nova.
+function aplicarModoDoApp() {
+  if (!appVista || appVista.webContents.isDestroyed()) return;
+  const wc = appVista.webContents;
+  // O cartão "App do HuntDesk" continua como era (pedido do dono, 18/11): o Ao vivo guarda a página em que o app inteiro
+  // estava e, ao voltar ao app inteiro, ela volta.
+  if (appModo === 'aovivo') {
+    wc.executeJavaScript("(() => { const h = location.hash; if (h !== '#aovivo') location.hash = '#aovivo'; return h; })()")
+      .then((h) => { if (h !== '#aovivo') paginaDoApp = h; }).catch(() => {});
+    if (!appCss) appCss = wc.insertCSS(CSS_AO_VIVO).catch(() => null);
+  } else {
+    if (paginaDoApp !== null) {
+      const h = paginaDoApp;
+      paginaDoApp = null;
+      wc.executeJavaScript(`if (location.hash === '#aovivo') location.hash = ${JSON.stringify(h)}`).catch(() => {});
+    }
+    if (appCss) {
+      const k = appCss;
+      appCss = null;
+      k.then((chave) => { if (chave && !wc.isDestroyed()) wc.removeInsertedCSS(chave).catch(() => {}); });
+    }
+  }
 }
 
 // A pergunta da conexão em um passo. O botão escolhido de início é "Agora não": o Enter de quem acabou de digitar a
@@ -816,7 +1169,7 @@ const ACOES = {
     const a = telaDaConta(id);
     if (!c || !a) return;
     if (!vivas.has(id)) { c.ligada = true; ligarConta(c); }
-    if (mostrandoApp || !contasDoAtual().includes(id)) ver(a.p.id, a.t.id);
+    if (mostrandoApp || !celulas.some((cel) => cel.id === id && !cel.aoVivo)) ver(a.p.id, a.t.id);
   },
   // Cartão "HuntDesk" da lateral (e o item do Menu ▴): o app do HuntDesk no lugar das contas.
   'app:mostrar': () => { mostrandoApp = true; },
@@ -875,7 +1228,7 @@ const ACOES = {
   },
   'pasta:nova': ({ nome }) => {
     const id = 'pasta' + cfg.proximaPasta++;
-    cfg.pastas.push({ id, nome: config.nomeValido(nome, 'Pasta nova'), aberta: true, telas: [] });
+    cfg.pastas.push({ id, nome: config.nomeValido(nome, 'Pasta nova'), aberta: true, economia: false, telas: [] });
   },
   'pasta:renomear': ({ id, nome }) => { const p = pastaDe(id); if (p) p.nome = config.nomeValido(nome, p.nome); },
   'pasta:abrir': ({ id }) => { const p = pastaDe(id); if (p) p.aberta = !p.aberta; },
@@ -926,20 +1279,21 @@ const ACOES = {
   'conta:endereco': ({ id, url }) => {
     const c = conta(id);
     if (!c || !config.enderecoSeguro(url) || c.url === url) return;
-    const eraHuntera = config.ehHuntera(c.url);
+    const tinhaLeitura = comExtensao(id, c.url);
     c.url = url;
     const v = vivas.get(id);
     if (!v) return;
     v.site = config.siteDe(url);
     if (TESTE) return;
-    // A extensão do HuntDesk entra ou sai junto com o Huntera.
+    // A extensão do HuntDesk entra ou sai junto com o jogo que ela lê.
     const wc = v.view.webContents;
     const ses = session.fromPartition('persist:' + id);
-    if (comExtensao(id, url) && !eraHuntera) return extensao.naConta(ses, cfg.huntdesk).then(() => { if (!wc.isDestroyed()) wc.loadURL(url); });
+    if (comExtensao(id, url) && !tinhaLeitura) return extensao.naConta(ses, cfg.huntdesk).then(() => { if (!wc.isDestroyed()) wc.loadURL(url); });
     if (!comExtensao(id, url) && ses.extensions.getExtension(ID_EXTENSAO)) ses.extensions.removeExtension(ID_EXTENSAO);
     wc.loadURL(url);
   },
   'conta:remover': ({ id }) => { if (conta(id)) removerConta(id); },
+  'conta:esquecer-usuarios': ({ id }) => { const c = conta(id); if (c) { c.usuarios = []; porSugestoes(id); } },
   'guarda:config': (dados) => {
     cfg.guarda = config.limparGuarda({ ...cfg.guarda, ...dados }, cfg.guarda);
     medidor.evento('guarda', `limite ${cfg.guarda.limiteMb} MB, ${cfg.guarda.acao === 'recarregar' ? 'recarrega sozinha' : 'só avisa'}, total ${cfg.guarda.avisoTotalMb || 'sem limite'}`);
@@ -947,9 +1301,31 @@ const ACOES = {
   'guarda:dispensar': ({ id }) => guarda.dispensar(id),
   'config:abrir-ao-iniciar': ({ ligado }) => { cfg.abrirAoIniciar = !!ligado; },
   'config:bandeja': ({ ligado }) => { cfg.bandeja = !!ligado; ajustarBandeja(); },
+  'config:aviso-volta': ({ ligado }) => {
+    cfg.avisoVolta = !!ligado;
+    if (!cfg.avisoVolta) pararVolta();
+    else for (const id of esperandoVolta()) vigiarVolta(jogos.statusDe(conta(id).url));
+  },
+  // Economia de uma pasta (botão Economia da barra de baixo, para a pasta na janela). Ligar volta para a pasta inteira:
+  // o Ao vivo grande (ou a tela da vez). Desligar volta tudo lado a lado.
+  'pasta:economia': ({ id, ligado }) => {
+    const p = pastaDe(id);
+    if (!p) return;
+    p.economia = !!ligado;
+    medidor.evento('programa', `Economia da pasta ${p.nome} ${p.economia ? 'ligada' : 'desligada'}`);
+    if (cfg.atual.pasta === p.id || mostrandoApp) ver(p.id, 'todas');
+  },
+  'config:economia-sozinha': ({ valor }) => {
+    if (!Object.hasOwn(config.ECONOMIA_SOZINHA, valor)) return;
+    cfg.economiaSozinha = valor;
+    if (valor === 'nunca') ficarAusente(false);
+  },
+  // "Modo leve do programa" (Configurações → Desempenho): o modo do Chrome para computador fraco. Reabre o programa.
   'config:economico': ({ ligado }) => {
     if (cfg.economico === !!ligado && ECONOMICO === !!ligado) return;
-    if (cfg.economico !== !!ligado) cfg.guarda.limiteMb = config.limiteDoModo(cfg.guarda.limiteMb, !!ligado);
+    if (cfg.economico !== !!ligado) {
+      cfg.guarda.limiteMb = config.limiteDoModo(cfg.guarda.limiteMb, !!ligado);
+    }
     cfg.economico = !!ligado;
     medidor.evento('programa', `modo econômico ${cfg.economico ? 'ligado' : 'desligado'} pelo jogador; reiniciando`);
     if (TESTE) return; // no autoteste só muda a configuração
@@ -971,6 +1347,7 @@ function acao(tipo, dados) {
 
 function enviarEstado() {
   if (!win || win.isDestroyed()) return;
+  const celAoVivo = celulas.find((cel) => cel.aoVivo);
   const estado = {
     teste: TESTE,
     arquivo: medidor.arquivo,
@@ -978,7 +1355,9 @@ function enviarEstado() {
     contas: cfg.contas.map((c) => {
       const v = vivas.get(c.id);
       return { id: c.id, nome: c.nome, url: c.url, freio: c.freio, mudo: !!c.mudo, cor: c.cor, zoom: config.zoomValido(c.zoom), ligada: !!v, estado: v ? v.estado : 'desligada',
-        naTela: !!(v && v.presa), desde: v ? v.desde : null, queda: v ? v.queda : null, pede: v ? v.pede || null : null, site: v ? v.site : config.siteDe(c.url) };
+        naTela: !!(v && v.presa), fora: !!c.fora, usuarios: (c.usuarios || []).length, desde: v ? v.desde : null, queda: v ? v.queda : null, pede: v ? v.pede || null : null, site: v ? v.site : config.siteDe(c.url),
+        temAoVivo: jogos.temAoVivo(c.url), aoVivo: !!(celAoVivo && celAoVivo.ids.includes(c.id)), jogo: jogos.nomeDe(c.url),
+        voltaPrevista: (voltas.get(jogos.statusDe(c.url)) || {}).ate || null };
     }),
     pastas: cfg.pastas,
     atual: cfg.atual,
@@ -993,11 +1372,16 @@ function enviarEstado() {
     alertas: guarda.resumo(),
     abrirAoIniciar: cfg.abrirAoIniciar,
     bandeja: cfg.bandeja,
+    avisoVolta: cfg.avisoVolta,
     economico: { escolhido: cfg.economico, agora: ECONOMICO },
+    economiaSozinha: cfg.economiaSozinha,
     visual: cfg.visual,
     faixas: celulas.length > 1,
     app: mostrandoApp,
+    aoVivoEstado: appEstado, // o app do HuntDesk na célula do Ao vivo: 'carregando', 'ok' ou 'erro'
     // A extensão do HuntDesk: se existe aqui (fora dos testes) e se já está ligada ao app. A chave nunca vai para a tela.
+    // Jogos das contas que avisam a volta do server save (jogos.js): a chave só aparece para quem tem conta deles.
+    jogosComVolta: [...new Set(cfg.contas.filter((c) => jogos.statusDe(c.url)).map((c) => jogos.nomeDe(c.url)))],
     leitura: { disponivel: !!extensao, ligada: !!(cfg.huntdesk && (cfg.huntdesk.cloud || cfg.huntdesk.pc)) },
     extensoes: cfg.extensoes.map((x) => ({ ...x, telinha: !!(terceiros && telinhaDe(x)) })),
     cheia: win.isFullScreen(),
@@ -1159,6 +1543,7 @@ function criarJanela() {
     aplicar: aplicarLigacao, buscar: (...a) => net.fetch(...a), evento: (nota) => medidor.evento('programa', nota) });
   // Nos testes as contas abrem a página de teste, sem extensão e sem internet.
   if (!TESTE) { extensao = new Extensao({ evento: (nota) => medidor.evento('programa', nota) }); extensao.comecar(); }
+  jogos.definirFonte(() => extensao && extensao.sites()); // os jogos que o HuntDesk lê vêm da extensão baixada
   // As de terceiros: apaga as pastas que sobraram (versões antigas) e, fora dos testes, procura versão nova da loja a cada 6 h.
   terceiros = new Extensoes({ evento: (nota) => medidor.evento('programa', nota) });
   terceiros.limpar(cfg.extensoes);
@@ -1182,6 +1567,9 @@ function criarJanela() {
   win.on('move', guardarJanela);
   win.on('minimize', () => medidor.evento('janela', 'minimizada'));
   win.on('restore', () => medidor.evento('janela', 'restaurada'));
+  setInterval(() => { conferirParado(); conferirFechar(); }, TESTE ? 500 : 15000);
+  setInterval(conferirLogins, TESTE ? 500 : 4000);
+  setInterval(() => { for (const [id, v] of vivas) if (comSessao(conta(id))) guardarSessao(id, v.view.webContents); }, SESSAO_A_CADA);
   win.webContents.on('did-finish-load', enviarEstado);
   win.webContents.on('before-input-event', (e, input) => atalho(e, input, null));
   ajustarBandeja();
@@ -1196,7 +1584,7 @@ function criarJanela() {
   if (AUTOTESTE) {
     require('./autoteste').rodar(CENARIO, { acao, medidor, janela: win, abrir: abrirSobre, fechar: fecharSobre, abrirBoasVindas, marcaApp: MARCA_APP,
       respostasTeste, origemDoApp: (o) => { origemApp = o; }, copia: fazerCopia, extensoes: fazerExtensoes,
-      estado: () => ({ cfg, celulas, vivas, bandeja, menuBandeja, alertas: guarda.resumo(), sobre, app: appVista, mostrandoApp, boasVindas: janelaBoasVindas }), sair: () => app.quit() });
+      estado: () => ({ cfg, celulas, vivas, ausente, bandeja, menuBandeja, volta: [...voltas.values()][0] || null, alertas: guarda.resumo(), sobre, app: appVista, mostrandoApp, boasVindas: janelaBoasVindas }), sair: () => app.quit() });
   }
 }
 
@@ -1267,7 +1655,15 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', mostrarJanela); // abrir o atalho de novo traz a janela (mesmo escondida ao lado do relógio)
   app.setAppUserModelId('br.com.huntdesk.navegador'); // o Windows mostra os avisos com o nome do programa
   app.whenReady().then(criarJanela);
-  app.on('before-quit', () => {
+  let sessoesGuardadas = false;
+  app.on('before-quit', (e) => {
+    // O login que o site guarda só na aba vai para o disco antes de as páginas fecharem (no máximo 1,5 s).
+    if (!sessoesGuardadas && [...vivas.keys()].some((id) => comSessao(conta(id)))) {
+      e.preventDefault();
+      sessoesGuardadas = true;
+      guardarSessoes().finally(() => app.quit());
+      return;
+    }
     saindo = true;
     if (medidor) medidor.parar();
     if (extensao) extensao.parar();

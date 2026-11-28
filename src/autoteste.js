@@ -13,6 +13,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { app, BrowserWindow, session } = require('electron');
 const config = require('./config');
+const jogos = require('./jogos');
 const { caminhoSeguro } = require('./copia');
 
 const espera = (seg) => new Promise((r) => setTimeout(r, seg * 1000));
@@ -26,9 +27,179 @@ async function ate(cond, prazoSeg) {
   return cond();
 }
 
+// Navegador de vários jogos (16/11): o que é de um jogo só vem da lista de jogos; os sites lidos, do manifest da extensão.
+function listaDeJogos(conferir) {
+  conferir('o Huntera é um jogo com leitura e Ao vivo; outro site não', jogos.temLeitura('https://huntera.com.br/game') && jogos.temAoVivo('https://www.huntera.com.br/')
+    && !jogos.temLeitura('https://huntera.com.br.exemplo.com/') && !jogos.temLeitura('https://exemplo.com/huntera.com.br') && !jogos.temAoVivo('https://outro-jogo.com/play'));
+  conferir('nome e status do server save vêm da lista', jogos.nomeDe('https://huntera.com.br/game') === 'Huntera' && /huntera\.com\.br\/api\/status$/.test(jogos.statusDe('https://huntera.com.br/'))
+    && jogos.nomeDe('https://outro-jogo.com/') === null && jogos.statusDe('https://outro-jogo.com/') === null);
+  const diz = ['https://huntera.com.br/characters?notice=maintenance', 'https://huntera.com.br/characters', 'https://huntera.com.br/login', 'https://huntera.com.br/game', 'https://outro-jogo.com/signin', 'https://outro-jogo.com/play']
+    .map((u) => jogos.oQueOEnderecoDiz(u)).join();
+  conferir('o que o endereço diz, pelo jogo', diz === 'manutencao,personagem,login,jogo,login,jogo', diz);
+  const sites = jogos.sitesDoManifest({ content_scripts: [{ matches: ['https://huntera.com.br/*'] }, { matches: ['https://*.outro-jogo.com/*', '<all_urls>', '*://*/*'] }] }).join();
+  conferir('os sites lidos saem do manifest, sem os que pegam qualquer site', sites === 'huntera.com.br,outro-jogo.com', sites);
+  jogos.definirFonte(() => ['outro-jogo.com']);
+  const comOutro = jogos.temLeitura('https://www.outro-jogo.com/play') && !jogos.temLeitura('https://huntera.com.br/game');
+  jogos.definirFonte(() => null);
+  conferir('quando a extensão passa a ler outro jogo, ele ganha a leitura; sem extensão, vale o Huntera', comOutro && jogos.temLeitura('https://huntera.com.br/game'));
+}
+
 async function telas({ acao, medidor, estado, conferir, janela, abrir, fechar, marcaApp, respostasTeste }) {
   const naTela = () => estado().celulas.map((c) => c.id).join(',');
   const pastas = () => estado().cfg.pastas;
+  // Economia da pasta (3ª versão do Ao vivo, pedido do dono em 17/11): com Ao vivo, a pasta inteira vira um Ao vivo só,
+  // grande; clicar numa conta mostra o jogo dela e clicar no nome da pasta volta ao Ao vivo. Sem Ao vivo, uma tela por vez.
+  const soAoVivo = async () => {
+    listaDeJogos(conferir);
+    const migrada = config.limpar({ contas: [{ id: 'conta1', aoVivo: true }, { id: 'conta2' }], pastas: [{ id: 'pasta1', telas: [{ id: 'tela1', contas: ['conta1'] }] },
+      { id: 'pasta2', telas: [{ id: 'tela2', contas: ['conta2'] }] }, { id: 'pasta3', economia: false, telas: [] }] });
+    conferir('quem tinha a Economia por conta fica com a da pasta dela', migrada.pastas.map((p) => p.economia).join() === 'true,false,false'
+      && migrada.contas.every((c) => !('aoVivo' in c)) && migrada.economiaSozinha === 'nunca', migrada.pastas.map((p) => p.economia).join());
+    const vista = (id) => estado().vivas.get(id).view;
+    const naJanela = (v) => janela.contentView.children.includes(v);
+    const pasta1 = () => pastas().find((p) => p.id === 'pasta1');
+    const junta = telaDe('conta1');
+    const js = (codigo) => janela.webContents.executeJavaScript(codigo);
+    const soOAoVivo = (ids) => estado().celulas.length === 1 && estado().celulas[0].aoVivo && estado().celulas[0].ids.join() === ids;
+    acao('pasta:economia', { id: 'pasta1', ligado: true });
+    const app1 = estado().app;
+    const cel = estado().celulas[0];
+    conferir('Economia da pasta: a pasta inteira vira um Ao vivo só', pasta1().economia === true && estado().cfg.atual.tela === 'todas' && soOAoVivo('conta1,conta2')
+      && !naJanela(vista('conta1')) && !naJanela(vista('conta2')), JSON.stringify(estado().celulas));
+    conferir('os jogos continuam abertos por trás', estado().vivas.has('conta2') && !vista('conta2').webContents.isDestroyed() && !vista('conta1').webContents.isDestroyed());
+    const bA = app1.getBounds();
+    conferir('o app fica na célula do Ao vivo, do tamanho da área', !!app1 && naJanela(app1) && bA.x === cel.x + 1 && bA.width === cel.width - 2 && bA.height <= cel.height - 2,
+      JSON.stringify(bA) + ' ' + JSON.stringify(cel));
+    await ate(() => !app1.webContents.isLoading(), 10);
+    await espera(1);
+    const hash = await app1.webContents.executeJavaScript('location.hash');
+    conferir('o app abre na tela Ao vivo', hash === '#aovivo', hash);
+    await espera(0.5);
+    const faixaSo = await js(`(() => { const f = document.querySelector('.celula.ao-vivo .faixa');
+      return [f ? getComputedStyle(f).display : 'sem', document.querySelectorAll('[data-faz="mostrar-jogo"]').length].join('|'); })()`);
+    conferir('o Ao vivo grande: sem faixa e sem botão', faixaSo === 'none|0', faixaSo);
+    const lado = await js(`[(document.querySelector('[data-pasta="pasta1"] .eco') || {}).textContent, document.querySelector('[data-tela="${junta}"] .linha2').textContent].join('|')`);
+    conferir('a lateral marca a pasta com "economia" e as contas "por trás"', /^economia\|.*por trás, gastando pouco$/.test(lado), lado);
+    const barra = await js("document.querySelector('#economia').textContent");
+    conferir('o botão da barra de baixo diz a pasta', barra === `Economia · ${pasta1().nome}: ligada`, barra);
+    await foto(janela, 'economia-pasta');
+    abrir({ tipo: 'tela', tela: junta, x: 220, y: 60 });
+    await ate(() => estado().sobre.isVisible(), 5);
+    await espera(0.5);
+    const noMenu = await estado().sobre.webContents.executeJavaScript(`document.querySelectorAll('[data-faz="aovivo"]').length + '|' + /Economia/.test(document.body.textContent)`);
+    conferir('o ⋯ da tela não tem mais o botão "Economia"', noMenu === '0|false', noMenu);
+    fechar();
+    await espera(0.5); // o mesmo ⋯ logo depois de fechar não reabre (é o clique que fechou)
+    acao('tela:ver', { pasta: 'pasta1', tela: junta });
+    conferir('clicar na conta mostra o jogo dela', naTela() === 'conta1,conta2' && !estado().celulas.some((c) => c.aoVivo) && naJanela(vista('conta1')) && !naJanela(app1), naTela());
+    acao('tela:ver', { pasta: 'pasta1', tela: 'todas' });
+    conferir('clicar no nome da pasta volta ao Ao vivo', soOAoVivo('conta1,conta2') && naJanela(app1) && !naJanela(vista('conta1')));
+    // Economia forte (18/11): a conta parada 1 min na lista de personagens (no teste, 1,5 s) fecha; só o clique nela abre.
+    const contaE = (id) => estado().cfg.contas.find((c) => c.id === id);
+    const vai = (id, url) => estado().vivas.get(id).view.webContents.emit('did-navigate-in-page', {}, url, true);
+    vai('conta2', 'https://huntera.com.br/game');
+    vai('conta2', 'https://huntera.com.br/characters');
+    await espera(0.6);
+    conferir('economia forte: na lista de personagens, ainda não fecha', estado().vivas.has('conta2'));
+    conferir('depois do tempo na lista, a conta fecha', await ate(() => !estado().vivas.has('conta2'), 5) && contaE('conta2').fora === true && contaE('conta2').ligada === false);
+    conferir('a conta fechada continua no Ao vivo', soOAoVivo('conta1,conta2'), JSON.stringify(estado().celulas));
+    await espera(0.5);
+    const ladoFora = await js(`[!!document.querySelector('[data-tela="${junta}"] .ini.fora'), document.querySelector('[data-tela="${junta}"]').textContent.includes('caçando fora')].join()`);
+    conferir('a lateral marca a conta fechada', ladoFora === 'true,false' || ladoFora === 'true,true', ladoFora);
+    acao('tela:ver', { pasta: 'pasta1', tela: 'todas' });
+    conferir('clicar na pasta não abre a conta fechada', !estado().vivas.has('conta2') && contaE('conta2').fora === true);
+    acao('tela:ver', { pasta: 'pasta1', tela: junta });
+    conferir('clicar na conta abre de novo (o Jogar é do jogador)', estado().vivas.has('conta2') && contaE('conta2').fora === false && contaE('conta2').ligada === true);
+    await ate(() => estado().vivas.get('conta2').estado === 'ok', 20);
+    acao('tela:ver', { pasta: 'pasta1', tela: 'todas' });
+    vai('conta2', 'https://huntera.com.br/characters');
+    await espera(2.5);
+    conferir('a conta que abriu na lista (sem ter estado no jogo) não fecha', estado().vivas.has('conta2') && !contaE('conta2').fora);
+    vai('conta2', 'https://huntera.com.br/game');
+    // Outro jogo não entra no Ao vivo: fica por trás; numa pasta sem Ao vivo, uma tela por vez.
+    acao('conta:endereco', { id: 'conta1', url: 'https://outro-jogo.com/play' });
+    conferir('conta de outro jogo fica por trás, fora do Ao vivo', soOAoVivo('conta2') && !naJanela(vista('conta1')) && estado().vivas.has('conta1'), JSON.stringify(estado().celulas));
+    acao('conta:endereco', { id: 'conta2', url: 'https://outro-jogo.com/play' });
+    conferir('pasta sem Ao vivo: a tela da vez, sem o app', naTela() === 'conta1,conta2' && !estado().celulas.some((c) => c.aoVivo) && !naJanela(app1), naTela());
+    acao('conta:endereco', { id: 'conta1', url: config.JOGO_PADRAO });
+    acao('conta:endereco', { id: 'conta2', url: config.JOGO_PADRAO });
+    // O app inteiro (cartão da lateral) volta com o menu; ao voltar à pasta, de novo o Ao vivo.
+    acao('app:mostrar');
+    const cheio = estado().app.getBounds();
+    conferir('o app inteiro ocupa o espaço das contas', cheio.width >= bA.width && estado().mostrandoApp, JSON.stringify(cheio));
+    await espera(1);
+    const hashCheio = await app1.webContents.executeJavaScript('location.hash');
+    conferir('o cartão do app mostra o app como era, não o Ao vivo', hashCheio !== '#aovivo', hashCheio);
+    acao('tela:ver', { pasta: 'pasta1', tela: 'todas' });
+    conferir('de volta à pasta, o Ao vivo grande', soOAoVivo('conta1,conta2') && naJanela(app1) && app1.getBounds().width === bA.width, JSON.stringify(app1.getBounds()));
+    acao('pasta:economia', { id: 'pasta1', ligado: false });
+    conferir('desligar a Economia da pasta volta tudo lado a lado', naTela() === 'conta1,conta2' && !estado().celulas.some((c) => c.aoVivo) && naJanela(vista('conta1'))
+      && naJanela(vista('conta2')) && !naJanela(app1) && pasta1().economia === false, naTela());
+    vai('conta1', 'https://huntera.com.br/game');
+    vai('conta1', 'https://huntera.com.br/characters');
+    await espera(2.5);
+    conferir('sem a Economia da pasta, a conta na lista não fecha', estado().vivas.has('conta1') && !contaE('conta1').fora);
+    vai('conta1', 'https://huntera.com.br/game');
+    // Economia sozinha: parado o tempo escolhido, todas as pastas entram na Economia; mexeu, cada uma volta como estava.
+    acao('config:economia-sozinha', { valor: '99min' });
+    conferir('Economia sozinha começa em "Nunca" e não aceita outro tempo', estado().cfg.economiaSozinha === 'nunca');
+    acao('config:economia-sozinha', { valor: '5min' });
+    acao('tela:ver', { pasta: 'pasta1', tela: junta }); // vale também com uma tela escolhida, não só com a pasta inteira
+    respostasTeste.parado = 4 * 60;
+    await espera(1.5);
+    conferir('parado 4 min, nada muda', !estado().ausente && naTela() === 'conta1,conta2', naTela());
+    respostasTeste.parado = 5 * 60;
+    conferir('parado 5 min, a pasta vira o Ao vivo sozinha', await ate(() => estado().ausente && soOAoVivo('conta1,conta2'), 5) && pasta1().economia === false);
+    respostasTeste.parado = 3;
+    conferir('mexeu de novo: cada pasta volta como estava', await ate(() => !estado().ausente && naTela() === 'conta1,conta2' && naJanela(vista('conta1')), 5), naTela());
+    respostasTeste.parado = 20 * 60;
+    acao('config:economia-sozinha', { valor: 'nunca' });
+    await espera(1.5);
+    conferir('em "Nunca" não liga sozinha', !estado().ausente && naTela() === 'conta1,conta2');
+    respostasTeste.parado = 0;
+    acao('tela:ver', { pasta: 'pasta1', tela: junta });
+  };
+  // Duas correções de login (pedido do dono, 28/11): o e-mail já usado aparece como sugestão (nunca a senha, nada
+  // preenchido sozinho) e o login que o site guarda só na aba (sessionStorage, o caso do PokeIdleWorld) volta ao abrir.
+  const logins = async () => {
+    const contaL = (id) => estado().cfg.contas.find((c) => c.id === id);
+    const wcDe = (id) => estado().vivas.get(id).view.webContents;
+    await wcDe('conta1').executeJavaScript(`(() => { const f = document.createElement('form'); f.id = 'login-teste';
+      f.innerHTML = '<input type="email" name="email"><input type="password" name="senha"><button type="submit">Entrar</button>';
+      f.addEventListener('submit', (e) => e.preventDefault()); document.body.appendChild(f);
+      f.email.value = 'jogador@exemplo.com'; f.senha.value = 'segredo-de-teste'; f.querySelector('button').click(); })()`);
+    conferir('o e-mail enviado no login fica lembrado na conta', await ate(() => (contaL('conta1').usuarios || []).includes('jogador@exemplo.com'), 5), JSON.stringify(contaL('conta1').usuarios));
+    conferir('a senha nunca é guardada', !JSON.stringify(estado().cfg).includes('segredo-de-teste'));
+    const sugestao = async () => wcDe('conta1').executeJavaScript(`(() => { const i = document.querySelector('#login-teste input[type=email]');
+      return [i.getAttribute('list') || '', [...document.querySelectorAll('#huntdesk-sugestoes option')].map((o) => o.value).join()].join('|'); })()`);
+    await wcDe('conta1').executeJavaScript(`document.querySelector('#login-teste').email.value = ''`);
+    let sug = '';
+    for (let i = 0; i < 5 && !sug.endsWith('jogador@exemplo.com'); i++) { await espera(1); sug = await sugestao(); }
+    conferir('e aparece como sugestão no campo de e-mail', sug === 'huntdesk-sugestoes|jogador@exemplo.com', sug);
+    const vazio = await wcDe('conta1').executeJavaScript(`document.querySelector('#login-teste').email.value`);
+    conferir('nada é preenchido sozinho', vazio === '', vazio);
+    acao('conta:esquecer-usuarios', { id: 'conta1' });
+    await espera(1);
+    sug = await sugestao();
+    conferir('"Esquecer" apaga a lista e a sugestão', !(contaL('conta1').usuarios || []).length && sug === '|', sug);
+    await wcDe('conta1').executeJavaScript(`document.querySelector('#login-teste').remove()`);
+    // Login só na aba: guardado (cifrado) enquanto a conta está aberta e devolvido ao abrir de novo.
+    respostasTeste.sessao = 'conta2';
+    await wcDe('conta2').executeJavaScript(`sessionStorage.setItem('pokeweb:tokens', '{"refresh":"abc-teste"}')`);
+    const arq = path.join(app.getPath('userData'), 'sessoes', 'conta2.bin');
+    conferir('o login da aba é guardado, cifrado', await ate(() => fs.existsSync(arq), 5) && !fs.readFileSync(arq).toString('latin1').includes('abc-teste'));
+    acao('conta:desligar', { id: 'conta2' });
+    await espera(2);
+    acao('conta:ligar', { id: 'conta2' });
+    await ate(() => estado().vivas.has('conta2') && estado().vivas.get('conta2').estado === 'ok' && !estado().vivas.get('conta2').previa, 20);
+    await espera(1);
+    const volta = await wcDe('conta2').executeJavaScript(`sessionStorage.getItem('pokeweb:tokens')`);
+    conferir('ao abrir de novo, o login da aba volta', volta === '{"refresh":"abc-teste"}', String(volta));
+    respostasTeste.sessao = null;
+    await wcDe('conta2').executeJavaScript(`sessionStorage.removeItem('pokeweb:tokens')`);
+    acao('tela:ver', { pasta: 'pasta1', tela: telaDe('conta1') });
+    conferir('as duas contas de volta na tela', await ate(() => naTela() === 'conta1,conta2', 10), naTela());
+  };
   const telaDe = (id) => pastas().flatMap((p) => p.telas).find((t) => t.contas.includes(id)).id;
   const linhas = () => pastas().map((p) => p.telas.map((t) => t.contas.join('+')).join(' / ')).join(' | ');
   await espera(15);
@@ -86,6 +257,8 @@ async function telas({ acao, medidor, estado, conferir, janela, abrir, fechar, m
   conferir('começa sem economia e com limite de 2.048 MB', !cfg().economico && cfg().guarda.limiteMb === 2048, String(cfg().guarda.limiteMb));
   acao('config:economico', { ligado: true });
   conferir('ligar a economia baixa o limite de fábrica', cfg().economico && cfg().guarda.limiteMb === 1024, String(cfg().guarda.limiteMb));
+  // O Modo leve não mexe no que aparece na janela (a Economia agora é da pasta, 17/11).
+  conferir('o Modo leve não liga a Economia de pasta nenhuma', !estado().cfg.pastas.some((p) => p.economia) && !estado().celulas.some((c) => c.aoVivo));
   acao('guarda:config', { limiteMb: 700 });
   acao('config:economico', { ligado: false });
   conferir('limite escolhido pelo jogador fica', !cfg().economico && cfg().guarda.limiteMb === 700, String(cfg().guarda.limiteMb));
@@ -183,6 +356,8 @@ async function telas({ acao, medidor, estado, conferir, janela, abrir, fechar, m
   acao('conta:remover', { id: depois });
   acao('tela:ver', { pasta: 'pasta1', tela: telaDe('conta1') });
   acao('tela:juntar', { tela: telaDe('conta1'), com: telaDe('conta2') });
+  await soAoVivo();
+  await logins();
   // Menuzinho: o ⋯ da tela abre uma janela pequena presa à principal, por cima das contas.
   const sobre = () => estado().sobre;
   await clicar(`[data-menu-tela="${telaDe('conta1')}"]`);
@@ -304,6 +479,58 @@ async function telas({ acao, medidor, estado, conferir, janela, abrir, fechar, m
   conferir('em outro jogo, um endereço de "entrar" também conta', v1().pede === 'login');
   vaiPara('https://outro-jogo.com/play');
   conferir('e o resto do site não', v1().pede === null);
+  // Server save do Huntera: as contas saem para /characters?notice=maintenance; o HuntDesk pergunta ao site (aqui, a
+  // resposta fingida em respostasTeste.statusHuntera) até o jogo abrir, e só avisa.
+  const v2 = () => estado().vivas.get('conta2');
+  const vai2 = (url) => v2().view.webContents.emit('did-navigate-in-page', {}, url, true);
+  const SS = 'https://huntera.com.br/characters?notice=maintenance';
+  conferir('o aviso da volta do Huntera vem ligado', estado().cfg.avisoVolta === true);
+  respostasTeste.statusHuntera = { maintenance: true, notice: 'Server save.', until: Date.now() + 3600 * 1000 };
+  respostasTeste.perguntasStatus = 0;
+  vaiPara('https://huntera.com.br/game'); vai2('https://huntera.com.br/game');
+  respostasTeste.avisos.length = 0;
+  vaiPara(SS); vai2(SS);
+  conferir('o server save marca as contas como em manutenção', v1().pede === 'manutencao' && v2().pede === 'manutencao' && !!estado().volta);
+  conferir('e pega a previsão de volta do Huntera', await ate(() => estado().volta && estado().volta.ate > Date.now(), 5));
+  await espera(1);
+  conferir('um aviso só para todas as contas', respostasTeste.avisos.join('|') === 'O Huntera entrou em manutenção', respostasTeste.avisos.join(' | '));
+  const marcaSS = await janela.webContents.executeJavaScript("document.querySelector('#lista').textContent");
+  conferir('a lateral mostra a manutenção com a previsão', /Huntera em manutenção \(previsão \d\d:\d\d\)/.test(marcaSS), marcaSS.slice(0, 200));
+  const antes = respostasTeste.perguntasStatus;
+  await espera(1);
+  conferir('continua perguntando enquanto o jogo está fechado', respostasTeste.perguntasStatus > antes && v1().pede === 'manutencao', `${antes} → ${respostasTeste.perguntasStatus}`);
+  respostasTeste.statusHuntera = null;
+  const semResposta = respostasTeste.perguntasStatus;
+  await espera(1);
+  conferir('sem resposta do site, tenta de novo depois', respostasTeste.perguntasStatus > semResposta && !!estado().volta);
+  respostasTeste.statusHuntera = { maintenance: false };
+  conferir('quando o jogo abre, marca as contas', await ate(() => v1().pede === 'voltou' && v2().pede === 'voltou', 5));
+  conferir('avisa uma vez que o Huntera voltou', respostasTeste.avisos.filter((t) => /O Huntera voltou/.test(t)).length === 1, respostasTeste.avisos.join(' | '));
+  const parou = respostasTeste.perguntasStatus;
+  await espera(1);
+  conferir('e para de perguntar', !estado().volta && respostasTeste.perguntasStatus === parou, `${parou} → ${respostasTeste.perguntasStatus}`);
+  await espera(0.5);
+  const marcaVolta = await janela.webContents.executeJavaScript("document.querySelector('#lista').textContent");
+  conferir('a lateral diz que o Huntera voltou', marcaVolta.includes('o Huntera voltou'), marcaVolta.slice(0, 200));
+  await foto(janela, 'huntera-voltou');
+  vaiPara(SS);
+  conferir('recarregar a tela de personagens não volta à manutenção', v1().pede === 'voltou' && !estado().volta);
+  vaiPara('https://huntera.com.br/game'); vai2('https://huntera.com.br/game');
+  conferir('entrar no jogo tira a marca', v1().pede === null && v2().pede === null);
+  // Com a chave desligada: não pergunta nada ao site; a conta que sai avisa sozinha, como as outras saídas.
+  acao('config:aviso-volta', { ligado: false });
+  respostasTeste.statusHuntera = { maintenance: true };
+  respostasTeste.perguntasStatus = 0;
+  respostasTeste.avisos.length = 0;
+  vaiPara(SS);
+  await espera(1);
+  conferir('chave desligada: só a marca e o aviso da saída, sem perguntar ao site', v1().pede === 'manutencao' && !estado().volta && respostasTeste.perguntasStatus === 0
+    && respostasTeste.avisos.some((t) => /em manutenção/.test(t)), respostasTeste.avisos.join(' | '));
+  acao('config:aviso-volta', { ligado: true });
+  conferir('ligar a chave com conta esperando começa a perguntar', !!estado().volta);
+  vaiPara('https://huntera.com.br/game');
+  conferir('sem conta esperando, para de perguntar', await ate(() => !estado().volta, 5));
+  respostasTeste.statusHuntera = null;
   // Remover pelo menuzinho da tela: o primeiro clique só pede confirmação, o segundo remove.
   abrir({ tipo: 'tela', tela: telaDe('conta1'), x: 220, y: 60 });
   await ate(() => sobre().isVisible(), 5);
@@ -374,6 +601,36 @@ async function telas({ acao, medidor, estado, conferir, janela, abrir, fechar, m
   abrir({ tipo: 'painel', painel: 'geral' });
   await ate(() => sobre().isVisible(), 5);
   await espera(1);
+  await sobre().webContents.executeJavaScript("document.querySelector('[data-chave=aviso-volta]').click()");
+  conferir('a chave "avisar quando o Huntera voltar" fica em Geral', await ate(() => estado().cfg.avisoVolta === false, 5));
+  await espera(0.5);
+  await sobre().webContents.executeJavaScript("document.querySelector('[data-chave=aviso-volta]').click()");
+  await ate(() => estado().cfg.avisoVolta === true, 5);
+  await espera(0.5);
+  // Desempenho (17/11): "Economia sozinha" (Nunca, 5 ou 15 min) e o "Modo leve do programa", que era o botão da barra.
+  const desempenho = await sobre().webContents.executeJavaScript("[[...document.querySelectorAll('[data-sozinha]')].map((b) => b.textContent + (b.classList.contains('aqui') ? '*' : '')).join(), !!document.querySelector('[data-chave=modo-leve]'), !document.querySelector('[data-chave=economia]')].join('|')");
+  conferir('Desempenho: Economia sozinha em "Nunca" e o Modo leve', desempenho === 'Nunca*,5 min,15 min|true|true', desempenho);
+  await sobre().webContents.executeJavaScript("document.querySelector('[data-sozinha=\"15min\"]').click()");
+  conferir('escolher 15 min fica guardado', await ate(() => estado().cfg.economiaSozinha === '15min', 5));
+  await espera(0.5);
+  await sobre().webContents.executeJavaScript("document.querySelector('[data-sozinha=\"nunca\"]').click()");
+  await ate(() => estado().cfg.economiaSozinha === 'nunca', 5);
+  await espera(0.5);
+  // Navegador para vários jogos: o que é só do Huntera não aparece para quem não tem conta dele (o teste finge isso só na tela).
+  const semHuntera = await sobre().webContents.executeJavaScript("(() => { const antes = E.jogosComVolta; E.jogosComVolta = []; redesenharConfig(); const tem = !!document.querySelector('[data-chave=aviso-volta]'); E.jogosComVolta = antes; redesenharConfig(); return [tem, !!document.querySelector('[data-chave=aviso-volta]')]; })()");
+  conferir('sem conta do Huntera, a chave do server save não aparece', semHuntera.join() === 'false,true', semHuntera.join());
+  // Adicionar conta em Configurações: o campo em branco não vira conta do Huntera; pede o endereço.
+  const quantas = estado().cfg.contas.length;
+  const sw = sobre().webContents;
+  await sw.executeJavaScript("document.querySelector('[data-secao=contas]').click()");
+  await espera(0.5);
+  await sw.executeJavaScript("document.querySelector('#nova-conta').click()");
+  await espera(0.5);
+  const branco = await sw.executeJavaScript("(() => { const i = document.querySelector('#nova-url'); const ph = i.placeholder; i.value = ''; document.querySelector('#nova-adicionar').click(); return ph + '|' + (document.querySelector('.ruim') || {}).textContent; })()");
+  await espera(0.5);
+  conferir('adicionar com o campo em branco pede o endereço, sem criar conta', estado().cfg.contas.length === quantas && branco === 'https://site-do-jogo.com|Cole o endereço da página do jogo.', branco);
+  await sw.executeJavaScript("document.querySelector('[data-secao=geral]').click()");
+  await espera(0.5);
   await sobre().webContents.executeJavaScript("document.querySelector('[data-chave=bandeja]').click()");
   conferir('a chave em Geral desliga o ícone', await ate(() => estado().cfg.bandeja === false && !estado().bandeja, 5));
   await espera(1);

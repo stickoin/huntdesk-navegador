@@ -1,7 +1,7 @@
 {
   "name": "huntdesk-navegador",
   "productName": "HuntDesk",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Navegador do HuntDesk para jogos idle: várias contas lado a lado, cada uma com o login separado, com controle de memória. Só organiza e mede; nunca joga.",
   "main": "src/main.js",
@@ -24,7 +24,8 @@
     "experimento:extensao": "electron . --economico --sem-extensao=conta3,conta4",
     "loja": "electron-builder --win appx --publish never",
     "github": "node ferramentas/publicar-github.js",
-    "conferir": "node ferramentas/conferir-versao.js"
+    "conferir": "node ferramentas/conferir-versao.js",
+    "validar-huntera": "node ferramentas/validar-huntera.js"
   },
   "devDependencies": {
     "electron": "44.9.3",

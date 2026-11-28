@@ -14,7 +14,24 @@ const QUEDAS = {
   'integrity-failure': 'O Windows bloqueou a página numa verificação de segurança.',
 };
 // Conta que precisa do jogador (pelo endereço da página).
-const PEDIDOS = { login: 'pediu login', personagem: 'saiu para a escolha de personagem' };
+const PEDIDOS = { login: 'pediu login', personagem: 'saiu para a escolha de personagem', manutencao: 'em manutenção', voltou: 'voltou: clique em Jogar' };
+// O texto da marca, com o nome do jogo na manutenção e na volta; na manutenção, com a hora que o jogo prevê (é só
+// previsão: ele pode voltar antes ou depois).
+function textoPede(c) {
+  const jogo = c.jogo || 'jogo';
+  if (c.pede === 'voltou') return `o ${jogo} voltou: clique em Jogar`;
+  if (c.pede !== 'manutencao') return PEDIDOS[c.pede] || c.pede;
+  const prev = c.voltaPrevista ? ` (previsão ${new Date(c.voltaPrevista).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})` : '';
+  return `${jogo} em manutenção${prev}`;
+}
+// O Modo leve do programa (Configurações → Desempenho, o antigo botão Economia da barra): reabre o programa.
+function perguntaModoLeve(ligar) {
+  const texto = ligar ? 'Ligar o Modo leve do programa? Cada conta gasta menos memória e a imagem do jogo fica um pouco mais simples.'
+    : 'Desligar o Modo leve do programa? Cada conta volta a gastar mais memória.';
+  return `${texto}
+
+O HuntDesk vai fechar e abrir de novo; as contas recarregam e os logins ficam guardados.`;
+}
 const motivoQueda = (m) => QUEDAS[m] || 'O Chrome fechou a página sem dizer o motivo.';
 const CORES = 8; // classes .cor0 a .cor7 no estilo.css; o jogador escolhe uma para cada conta
 const $ = (sel) => document.querySelector(sel);
@@ -68,9 +85,10 @@ const ini = (c, bola = '', extra = '') => `<span class="ini ${cor(c)} ${bola} ${
 
 // O que o cartão e a janelinha dizem da conta.
 function estadoDe(c, a) {
-  if (!c.ligada) return { texto: 'desligada', classe: '', bola: 'off' };
+  if (!c.ligada) return c.fora ? { texto: 'fechada · caçando fora', classe: 'fora', bola: 'fora' } : { texto: 'desligada', classe: '', bola: 'off' };
   if (c.estado === 'caiu') return { texto: 'caiu', classe: 'ruim', bola: 'ruim' };
-  if (c.pede) return { texto: PEDIDOS[c.pede] || c.pede, classe: 'atencao', bola: 'atencao' };
+  if (c.pede) return { texto: textoPede(c), classe: c.pede === 'voltou' ? 'bom' : 'atencao', bola: 'atencao' };
+  if (c.aoVivo) return { texto: 'no Ao vivo', classe: '', bola: '' };
   if (a) return a.recarregada ? { texto: 'recarregada sozinha', classe: 'atencao', bola: 'atencao' } : { texto: 'passou do limite', classe: 'ruim', bola: 'ruim' };
   if (c.estado !== 'ok') return { texto: ESTADOS[c.estado] || c.estado, classe: 'atencao', bola: 'atencao' };
   return c.naTela ? { texto: 'na tela', classe: 'bom', bola: '' } : { texto: 'fora da tela', classe: '', bola: '' };

@@ -71,6 +71,11 @@ O HuntDesk nunca joga por você: não clica, não digita e não repete comandos.
 - Aviso ou recarga quando passa do limite
 - Freio para contas escondidas
 
+**Novidades da versão 0.9.0:** durante o server save, a conta mostra quando o jogo deve voltar, e o programa avisa
+quando ele abrir. Painel Ao vivo do HuntDesk no lugar do jogo. O botão Economia vale para a pasta na tela; "Economia
+sozinha" e "Modo leve" ficam em Configurações → Geral. O e-mail já usado aparece como sugestão no login (a senha nunca é
+guardada). O login dos jogos que o perdiam ao fechar a página agora volta ao abrir o programa.
+
 **Novidades da versão 0.8.0:** atenção: o ✕ agora esconde a janela e as contas continuam abertas; para fechar de vez,
 use "Sair" no ícone ao lado do relógio (dá para voltar ao jeito antigo em Configurações → Geral). Zoom por conta (Ctrl +
 e Ctrl −). Aviso quando uma conta cai, pede login ou volta para a escolha de personagem.
@@ -106,6 +111,12 @@ uma seção "Navegador" em huntdesk.com.br/privacidade.
 - Se a página de uma conta cair, o navegador anota no seu computador um registro curto (`quedas.log`, com as últimas 50
   quedas): data e hora, número da conta, motivo, memória naquele momento, versão do programa e se a economia de memória
   estava ligada. Não tem nome de conta, endereço nem dados do jogo, e não é enviado para nós.
+- Para sugerir o e-mail no campo de login, o navegador guarda nas configurações, no seu computador, os e-mails já usados em cada
+  conta (até 5); o botão Esquecer, em Configurações → Contas, apaga a lista. A senha nunca é guardada nem preenchida por ele. Nos jogos que guardam o login só enquanto a página está
+  aberta, o navegador guarda esse login, cifrado, no seu computador, para ele voltar quando você abrir o programa de novo.
+  Nada disso é enviado para nós.
+- Durante o server save do jogo que o HuntDesk acompanha, se o aviso de volta estiver ligado, o navegador pergunta ao
+  site público do jogo, uma vez por minuto e sem login, se ele já voltou. Nenhum dado seu vai nessa pergunta.
 - Para saber se há versão nova, o navegador consulta a página de versões do projeto no GitHub. A versão da loja é
   atualizada pela própria Microsoft.
 - Os sites dos jogos que você abre têm as próprias regras de privacidade.

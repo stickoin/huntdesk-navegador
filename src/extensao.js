@@ -14,6 +14,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const { app, net, WebContentsView } = require('electron');
 const { limparLigacao } = require('./config');
+const { sitesDoManifest } = require('./jogos');
 
 const ID = 'faeiljaidolgnnaodgddllcnjepaknmb'; // HuntDesk — Huntera na Chrome Web Store
 const INTERVALO = 6 * 60 * 60000; // procura versão nova a cada 6 h
@@ -173,6 +174,16 @@ class Extensao {
       }
     })();
     return this.baixando;
+  }
+
+  // Os sites que a versão baixada lê (os do manifest dela), guardados por pasta; sem extensão baixada, null.
+  sites() {
+    if (!this.pasta) return null;
+    if (this.sitesDe !== this.pasta) {
+      try { this.sitesLidos = sitesDoManifest(JSON.parse(fs.readFileSync(path.join(this.pasta, 'manifest.json'), 'utf8'))); } catch (e) { this.sitesLidos = null; }
+      this.sitesDe = this.pasta;
+    }
+    return this.sitesLidos;
   }
 
   // Deixa só a versão nova e a que está em uso agora.

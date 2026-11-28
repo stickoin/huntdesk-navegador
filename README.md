@@ -28,6 +28,14 @@ Um navegador feito para quem joga jogos idle e de navegador com várias contas a
 - **Aviso de conta que precisa de você:** se uma conta cair, pedir login ou voltar para a escolha de personagem, aparece
   uma marca na lateral (e um aviso do Windows, se a chave Avisos estiver ligada). O programa nunca recarrega nem entra
   sozinho.
+- **Aviso do server save:** durante a manutenção do jogo que o HuntDesk acompanha, a conta mostra quando ele deve
+  voltar, e o programa avisa quando o jogo abrir de novo. Dá para desligar em **Menu ▴ → Configurações → Geral**.
+- **Ao vivo:** nas contas do jogo que o HuntDesk acompanha, dá para ver o painel ao vivo do HuntDesk no lugar do jogo.
+  O jogo continua aberto por trás.
+- **Economia:** o botão **Economia** da barra de baixo vale para a pasta que está na tela. Em **Menu ▴ → Configurações
+  → Geral → Desempenho** ficam a **Economia sozinha** (liga quando você fica parado) e o **Modo leve**.
+- **Login mais fácil:** o e-mail já usado aparece como sugestão no campo de login. A senha nunca é guardada nem
+  preenchida pelo programa.
 - **Ícone ao lado do relógio (ligado de fábrica):** o ✕ esconde a janela e as contas continuam abertas. Para fechar de
   vez, clique com o botão direito no ícone e escolha **Sair**. Para o ✕ voltar a fechar, desligue em **Menu ▴ →
   Configurações → Geral**. No Windows 11 o ícone pode ficar escondido na setinha ^ ao lado do relógio.
@@ -60,7 +68,12 @@ O programa avisa quando sai uma versão nova. Ela é baixada sozinha e instalada
   - baixar a extensão do HuntDesk e as outras extensões que você instalou pela loja do Chrome, ao abrir e a cada 6
     horas;
   - abrir o app do HuntDesk e buscar a chave de ligação com a sua conta, se o site pedir e você aceitar. A chave fica
-    cifrada no seu computador.
+    cifrada no seu computador;
+  - durante o server save, perguntar ao site público do jogo que o HuntDesk acompanha, uma vez por minuto e sem login,
+    se ele já voltou (só se o aviso estiver ligado).
+- Os e-mails usados no login (até 5 por conta, nunca a senha) ficam guardados nas configurações, no seu computador, para
+  aparecerem como sugestão. Nos jogos que guardam o login só enquanto a página está aberta, o programa guarda esse login
+  cifrado no seu computador, para ele voltar quando você abrir o programa de novo.
 - A extensão do HuntDesk lê os dados do jogo que o HuntDesk acompanha e só os manda para o app do HuntDesk (no seu PC ou na sua conta
   HuntDesk) depois que você a conecta, em **Menu ▴ → Extensão HuntDesk…**.
 

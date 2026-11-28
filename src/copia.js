@@ -41,6 +41,7 @@ function montar(cfg, versaoPrograma) {
     pastas: cfg.pastas.map((p) => ({
       nome: p.nome,
       aberta: p.aberta,
+      economia: !!p.economia,
       telas: p.telas.map((t) => t.contas.map(conta).filter(Boolean).map((c) => ({
         ref: c.id, nome: c.nome, url: c.url, cor: c.cor == null ? null : c.cor, freio: c.freio, ligada: c.ligada, mudo: !!c.mudo,
         zoom: config.zoomValido(c.zoom),
@@ -50,6 +51,8 @@ function montar(cfg, versaoPrograma) {
       guarda: { limiteMb: cfg.guarda.limiteMb, acao: cfg.guarda.acao, avisoTotalMb: cfg.guarda.avisoTotalMb, notificacoes: cfg.guarda.notificacoes },
       abrirAoIniciar: cfg.abrirAoIniciar,
       bandeja: cfg.bandeja,
+      avisoVolta: cfg.avisoVolta,
+      economiaSozinha: cfg.economiaSozinha,
       economico: cfg.economico,
       lateral: cfg.visual.lateral,
     },
@@ -87,13 +90,15 @@ function ler(texto) {
           freio: c.freio !== false,
           ligada: c.ligada !== false,
           mudo: c.mudo === true,
+          aoVivo: c.aoVivo === true, // arquivo da versão com a Economia por conta: vira a Economia da pasta
           zoom: config.zoomValido(c.zoom),
         });
       }
       // Tela com mais contas do que cabem vira mais de uma.
       for (let i = 0; i < contas.length; i += config.MAX_POR_TELA) telas.push(contas.slice(i, i + config.MAX_POR_TELA));
     }
-    pastas.push({ nome: config.nomeValido(p.nome, 'Pasta'), aberta: p.aberta !== false, telas });
+    const economia = p.economia === true || (p.economia === undefined && telas.some((t) => t.some((c) => c.aoVivo)));
+    pastas.push({ nome: config.nomeValido(p.nome, 'Pasta'), aberta: p.aberta !== false, economia, telas });
   }
   const o = bruto.opcoes && typeof bruto.opcoes === 'object' ? bruto.opcoes : null;
   const l = bruto.logins;
@@ -227,7 +232,7 @@ function somar(cfg, copia) {
       }
       if (!ids.length) continue;
       if (!destino) {
-        destino = { id: 'pasta' + cfg.proximaPasta++, nome: p.nome, aberta: p.aberta, telas: [] };
+        destino = { id: 'pasta' + cfg.proximaPasta++, nome: p.nome, aberta: p.aberta, economia: p.economia, telas: [] };
         cfg.pastas.push(destino);
       }
       destino.telas.push({ id: 'tela' + cfg.proximaTela++, contas: ids });
@@ -250,6 +255,8 @@ function somar(cfg, copia) {
     cfg.guarda = config.limparGuarda({ ...cfg.guarda, ...(o.guarda || {}) }, cfg.guarda);
     if (typeof o.abrirAoIniciar === 'boolean') cfg.abrirAoIniciar = o.abrirAoIniciar;
     if (typeof o.bandeja === 'boolean') cfg.bandeja = o.bandeja;
+    if (typeof o.avisoVolta === 'boolean') cfg.avisoVolta = o.avisoVolta;
+    if (Object.hasOwn(config.ECONOMIA_SOZINHA, o.economiaSozinha)) cfg.economiaSozinha = o.economiaSozinha;
     if (typeof o.lateral === 'boolean') cfg.visual.lateral = o.lateral;
     if (typeof o.economico === 'boolean' && o.economico !== cfg.economico) economico = o.economico;
   }

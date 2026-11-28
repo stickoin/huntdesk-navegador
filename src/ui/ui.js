@@ -21,16 +21,19 @@ const problemas = () => E.contas.filter((c) => c.ligada && (alerta(c.id) || c.pe
 // ---------- lateral: pastas e telas ----------
 
 // O que a linha da tela diz embaixo dos nomes: o site (para o jogador saber onde digita a senha) e como ela está.
-function textoTela(cs) {
+function textoTela(cs, eco) {
   const sites = [...new Set(cs.map((c) => c.site).filter(Boolean))];
   const site = sites.length > 1 ? `${sites.length} sites` : esc(sites[0] || '');
   const ligadas = cs.filter((c) => c.ligada);
   const como = ligadas.some((c) => c.estado === 'caiu') ? '<span class="ruim">uma conta caiu</span>'
-    : ligadas.some((c) => c.pede) ? `<span class="atencao">${esc(PEDIDOS[ligadas.find((c) => c.pede).pede])}</span>`
+    : ligadas.some((c) => c.pede) ? `<span class="atencao">${esc(textoPede(ligadas.find((c) => c.pede)))}</span>`
     : ligadas.some((c) => alerta(c.id)) ? '<span class="ruim">passou do limite</span>'
-      : !ligadas.length ? 'desligada' : gb(ligadas.reduce((s, c) => s + (uso(c.id).ram || 0), 0));
+    : eco && ligadas.length && !ligadas.some((c) => c.naTela) ? '<span class="bom">por trás, gastando pouco</span>'
+      : !ligadas.length ? (cs.some((c) => c.fora) ? '<span class="fora">fechada · caçando fora</span>' : 'desligada') : gb(ligadas.reduce((s, c) => s + (uso(c.id).ram || 0), 0));
   return site ? `${site} · ${como}` : como;
 }
+
+const temAoVivoNa = (p) => p.telas.some((t) => t.contas.some((id) => { const c = contaDe(id); return c && c.temAoVivo; }));
 
 function desenharLado() {
   if (arrastando) return; // redesenhar no meio do arrasto o cancelaria; o próximo estado redesenha
@@ -52,13 +55,16 @@ Botão direito ou ⋯: as contas desta tela, a cor delas, juntar e separar.">
         <span class="siglas">${cs.map((c) => ini(c, estadoDe(c, alerta(c.id)).bola)).join('')}</span>
         <span class="nomes some">${cs.map((c) => esc(c.nome)).join(' + ')}</span>
         <span class="dir some"><button class="tres" data-menu-tela="${esc(t.id)}" title="Opções desta tela">⋯</button></span>
-        <span class="linha2 some">${textoTela(cs)}</span>
+        <span class="linha2 some">${textoTela(cs, p.economia)}</span>
       </div>`;
     }).join('') + `<button class="nova some" data-conta-nova="${esc(p.id)}" title="Mais uma conta deste jogo, ou de outro jogo pelo endereço">+ Adicionar conta</button>` : '';
+    const clique = !p.economia ? `as ${n} contas desta pasta juntas na tela`
+      : temAoVivoNa(p) ? 'o Ao vivo das contas desta pasta (os jogos ficam abertos por trás)' : 'uma tela desta pasta por vez (Economia ligada)';
     return `<div class="pasta${todas ? ' atual' : ''}${ab.pasta === p.id ? ' menu' : ''}" role="button" tabindex="0" draggable="true" data-pasta="${esc(p.id)}"
-        title="Clique: as ${n} contas desta pasta juntas na tela. Arraste para mudar de lugar. Botão direito ou ⋯: nome e opções.">
+        title="Clique: ${clique}. Arraste para mudar de lugar. Botão direito ou ⋯: nome e opções.">
         <span class="seta-pasta" data-abrir-pasta="${esc(p.id)}" title="Abrir ou fechar a pasta">${p.aberta ? '▾' : '▸'}</span>
         <span class="nome-pasta some">${esc(p.nome)} <span class="n">· ${n}</span></span>
+        ${p.economia ? '<span class="eco some" title="Economia ligada nesta pasta (botão Economia da barra de baixo)">economia</span>' : ''}
         <button class="tres some" data-menu-pasta="${esc(p.id)}" title="Opções da pasta">⋯</button>
       </div>${telas}`;
   }).join('');
@@ -82,10 +88,15 @@ function desenharBaixo() {
     : at ? 'Memória do programa passou do limite' : 'Tudo certo');
   s.title = p.length ? `Clique para ver a ${p[0].nome}` : at ? 'Clique para ver a memória de cada conta' : 'Nenhuma conta caiu nem passou do limite';
 
-  const eco = E.economico.agora;
-  $('#economia').textContent = 'Economia: ' + (eco ? 'ligada' : 'desligada');
-  $('#economia').classList.toggle('ligado', eco);
-  $('#economia').dataset.ligar = eco ? '' : '1';
+  // Economia da pasta na janela (pedido do dono, 17/11: "poderia ser por pasta"): só ela muda; as outras ficam como estão.
+  const pa = E.pastas.find((x) => x.id === E.atual.pasta);
+  const eco = !!(pa && pa.economia);
+  const be = $('#economia');
+  be.innerHTML = pa ? `Economia <span class="qual">· ${esc(pa.nome)}</span>: ${eco ? 'ligada' : 'desligada'}` : 'Economia';
+  be.classList.toggle('ligado', eco);
+  be.title = !pa ? '' : eco ? `Desligar: as contas da pasta ${pa.nome} voltam lado a lado. As outras pastas ficam como estão.`
+    : temAoVivoNa(pa) ? `Ligar: a pasta ${pa.nome} vira um Ao vivo só, com os jogos abertos por trás gastando menos. Para ver um jogo, clique na conta na lateral. Só esta pasta.`
+      : `Ligar: uma tela da pasta ${pa.nome} por vez; as outras ficam abertas por trás, gastando menos. Só esta pasta.`;
   const t = E.amostra && E.amostra.total;
   $('#total').textContent = t ? 'Memória ' + gb(t.ram) : 'medindo…';
   $('#total').title = t ? `Programa todo: ${fmt(t.ram, 0, ' MB')} · processador ${fmt(t.cpu, 1, '%')}${t.cresce != null ? ' · cresce ' + fmt(t.cresce, 1, ' MB/min') : ''}` : '';
@@ -101,9 +112,29 @@ function desenharBaixo() {
 
 // ---------- faixa em cima de cada conta ----------
 
+// Economia da pasta: as contas com Ao vivo dividem uma célula só, do tamanho da área, com a tela Ao vivo do app no
+// lugar dos jogos. Como nas outras células, a faixa só aparece com mais de uma célula, e só com os nomes (e alguma marca
+// de problema): para ver um jogo, o jogador clica na conta na lateral (pedido do dono, 17/11).
+const AO_VIVO = { carregando: 'carregando…', erro: 'o app não abriu' };
+function celulaAoVivo(cel) {
+  const cs = cel.ids.map(contaDe).filter(Boolean);
+  const cada = cs.map((c) => {
+    const marca = c.estado === 'caiu' ? '<span class="estado caiu">caiu</span>'
+      : c.pede ? `<span class="estado travada">${esc(textoPede(c))}</span>`
+      : alerta(c.id) ? `<span class="estado travada">${esc(textoAlerta(alerta(c.id)))}</span>` : '';
+    return `<span class="conta-ao-vivo">${ini(c, 'sem', 'mini')}<b>${esc(c.nome)}</b>${marca}</span>`;
+  }).join('');
+  const est = AO_VIVO[E.aoVivoEstado] ? `<span class="estado ${E.aoVivoEstado === 'erro' ? 'caiu' : 'carregando'}">${AO_VIVO[E.aoVivoEstado]}</span>` : '';
+  const foco = cs.some((c) => E.foco === c.id) ? 'foco' : '';
+  return `<div class="celula ao-vivo ${foco}" data-celula="${esc(cel.id)}">
+      <div class="faixa">${cada}${est}<span class="espaco"></span></div>
+    </div>`;
+}
+
 function desenharCelulas() {
   document.body.classList.toggle('sem-faixas', !E.faixas); // a faixa só aparece com mais de uma conta na tela
   $('#celulas').innerHTML = E.celulas.map((cel) => {
+    if (cel.aoVivo) return celulaAoVivo(cel);
     const c = contaDe(cel.id);
     if (!c) return '';
     const a = alerta(c.id);
@@ -111,7 +142,7 @@ function desenharCelulas() {
     const meio = a
       ? `<span class="aviso ${a.recarregada ? 'atencao' : 'ruim'}" title="${esc(textoAlerta(a))}">${esc(textoAlerta(a))}</span>
          <button data-dispensar="${esc(c.id)}" class="vermelho" title="Tira o aviso">Dispensar</button>`
-      : c.pede ? `<span class="estado travada">${esc(PEDIDOS[c.pede])}</span>`
+      : c.pede ? `<span class="estado travada">${esc(textoPede(c))}</span>`
       : `<span class="estado ${c.estado}">${ESTADOS[c.estado] || esc(c.estado)}</span>`;
     const classes = ['celula', E.foco === c.id ? 'foco' : '', a ? (a.recarregada ? 'recarregada' : 'com-alerta') : '', caiu ? 'caiu' : ''].join(' ');
     return `<div class="${classes}" data-celula="${esc(c.id)}">
@@ -180,11 +211,8 @@ document.addEventListener('click', (ev) => {
   if (b.id === 'cheia') return acao('janela:cheia');
   if (b.id === 'abrir-menu') return window.p0.menu();
   if (b.id === 'economia') {
-    const ligar = !!b.dataset.ligar;
-    const texto = ligar ? 'Ligar a economia de memória? A imagem do jogo fica um pouco mais simples.' : 'Desligar a economia de memória? Cada conta volta a gastar mais.';
-    if (confirm(`${texto}
-
-O HuntDesk vai fechar e abrir de novo; as contas recarregam e os logins ficam guardados.`)) return acao('config:economico', { ligado: ligar });
+    const pa = E.pastas.find((x) => x.id === E.atual.pasta);
+    if (pa) acao('pasta:economia', { id: pa.id, ligado: !pa.economia });
     return;
   }
   if (b.id === 'reiniciar' && confirm('Fechar o HuntDesk e abrir a versão nova? As contas abertas vão recarregar.')) return acao('app:reiniciar');

@@ -192,12 +192,19 @@ function secaoGeral() {
     + grupo('Ao fechar a janela', opcao('Continuar rodando ao lado do relógio', 'Fechar a janela não fecha as contas.',
       chave(E.bandeja, 'data-chave="bandeja"', 'Continuar rodando ao lado do relógio'),
       'Ligado, o ✕ da janela esconde o HuntDesk e as contas continuam abertas. Fica um ícone ao lado do relógio do Windows (se não aparecer, veja na setinha ^): clique nele para voltar, ou clique com o botão direito e escolha <b>Sair</b> para fechar de vez. Uma versão nova já baixada só entra quando você escolhe Sair.', 'bandeja'))
-    + grupo('Desempenho', opcao('Modo economia', 'Menos memória, imagem um pouco mais simples.',
-      chave(E.economico.agora, 'data-chave="economia"', 'Modo economia'),
-      'Para computador com pouca memória. Ao trocar, o HuntDesk fecha e abre de novo; as contas recarregam e os logins ficam guardados. É o mesmo botão <b>Economia</b> da barra de baixo.', 'economia'))
+    + grupo('Desempenho', opcao('Economia sozinha', 'Quando você fica parado, todas as pastas entram na Economia.',
+      `<div class="escolha">${[['nunca', 'Nunca'], ['5min', '5 min'], ['15min', '15 min']].map(([v, t]) =>
+        `<button data-sozinha="${v}" class="${E.economiaSozinha === v ? 'aqui' : ''}" title="${v === 'nunca' ? 'Só com o botão Economia da barra de baixo' : 'Depois de ' + t + ' sem mexer no mouse e no teclado'}">${t}</button>`).join('')}</div>`,
+      'Depois de 5 ou 15 minutos sem mexer no mouse e no teclado, cada pasta fica como com o botão <b>Economia</b> da barra de baixo ligado: o Ao vivo no lugar dos jogos do Huntera, e uma tela por vez nos outros jogos. Os jogos continuam abertos por trás, gastando menos. Quando você mexe de novo, cada pasta volta como estava. Só troca o que aparece na janela: nada dentro do jogo.', 'sozinha')
+      + opcao('Modo leve do programa', 'Para computador com pouca memória: imagem um pouco mais simples.',
+      chave(E.economico.agora, 'data-chave="modo-leve"', 'Modo leve do programa'),
+      'Cada conta gasta bem menos memória e a imagem do jogo fica um pouco mais simples. Ao trocar, o HuntDesk fecha e abre de novo; as contas recarregam e os logins ficam guardados. Era o antigo botão Economia da barra de baixo, que agora liga a Economia só da pasta na tela.', 'leve'))
     + grupo('Avisos', opcao('Avisar também no Windows', 'Útil com o programa minimizado.',
       chave(E.guarda.notificacoes, 'data-chave="notificacoes"', 'Avisar também no Windows'),
-      'Aparece um aviso do Windows no canto da tela, além da marca na conta, quando uma conta: <b>caiu</b>; <b>pediu login</b> de novo ou <b>saiu do jogo</b> para a escolha de personagem; ou <b>passou do limite de memória</b>. O HuntDesk só avisa: nunca recarrega, entra ou volta ao jogo por causa disso.', 'avisos'));
+      'Aparece um aviso do Windows no canto da tela, além da marca na conta, quando uma conta: <b>caiu</b>; <b>pediu login</b> de novo ou <b>saiu do jogo</b> para a escolha de personagem; ou <b>passou do limite de memória</b>. O HuntDesk só avisa: nunca recarrega, entra ou volta ao jogo por causa disso.', 'avisos')
+      + (!(E.jogosComVolta || []).length ? '' : opcao(`Avisar quando o ${esc(E.jogosComVolta.join(' ou o '))} voltar`, 'Do server save ou de uma atualização.',
+      chave(E.avisoVolta, 'data-chave="aviso-volta"', 'Avisar quando o jogo voltar'),
+      'Quando o jogo tira as contas para manutenção, o HuntDesk pergunta ao site dele, uma vez por minuto, se o jogo já abriu, e avisa assim que abrir. A hora que o jogo dá é só uma previsão: ele pode voltar antes ou depois. Só pergunta durante a manutenção, sem usar o seu login. Quem clica em Jogar é sempre você: o HuntDesk não entra nem volta à caçada sozinho. O aviso do Windows segue a chave de cima.', 'volta')));
 }
 
 function secaoContas() {
@@ -210,6 +217,8 @@ function secaoContas() {
       ${edita ? `<div class="abre" data-linha="${esc(c.id)}">
         <input data-campo="nome" value="${esc(c.nome)}" maxlength="40" aria-label="Nome da conta" title="Nome da conta; Enter guarda">
         <input data-campo="url" value="${esc(c.url)}" aria-label="Endereço do jogo" class="largo" title="Endereço do jogo; Enter guarda">
+        ${c.usuarios ? `<span class="nota">${c.usuarios === 1 ? '1 e-mail lembrado' : c.usuarios + ' e-mails lembrados'} para sugerir no login (nunca a senha)</span>
+          <button data-faz="esquecer-usuarios" title="Apaga a lista de e-mails ou usuários sugeridos no login desta conta">Esquecer</button>` : ''}
         ${removendo === c.id
           ? '<button data-faz="remover" class="perigo confirmar">Clique de novo para remover (apaga o login guardado neste PC)</button>'
           : '<button data-faz="remover" class="perigo" title="Tira a conta do navegador e apaga o login guardado dela neste PC">Remover conta</button>'}</div>` : ''}`;
@@ -221,7 +230,7 @@ function secaoContas() {
   return `${pastas || '<p class="nota">Nenhuma conta ainda.</p>'}
     <div class="botoes"><button id="nova-conta" class="forte">+ Adicionar conta</button>
       <span class="nota">Qualquer jogo de navegador serve. ${saibaMais('contas')}</span></div>
-    ${cfgUI.nova ? `<div class="abre"><input id="nova-url" class="largo" value="${esc(cfgUI.urlNova)}" placeholder="${esc(E.padrao)}" aria-label="Endereço do jogo">
+    ${cfgUI.nova ? `<div class="abre"><input id="nova-url" class="largo" value="${esc(cfgUI.urlNova)}" placeholder="https://site-do-jogo.com" aria-label="Endereço do jogo">
       <button id="nova-adicionar" class="forte">Adicionar</button></div>${cfgUI.erroNova ? `<p class="ruim">${esc(cfgUI.erroNova)}</p>` : ''}` : ''}
     ${cfgUI.saiba.has('contas') ? `<p class="longo">Cole o endereço da página do jogo, começando com https://. A conta nova cai na pasta
       daquele site, com o login separado. Desligar uma conta fecha a página e libera a memória; o login fica guardado. Remover apaga a
@@ -405,7 +414,7 @@ async function cliqueCopia(id) {
     let texto = r.novas
       ? `Vieram ${plural(r.novas, 'conta', 'contas')}${r.iguais ? ` (${plural(r.iguais, 'já estava', 'já estavam')} aqui)` : ''}${r.comLogin ? `, ${r.comLogin} já com o login` : ''}. Elas estão na lateral: clique numa tela para abrir.`
       : 'Nada novo: as contas do arquivo já estavam aqui. As opções do arquivo passaram a valer.';
-    if (r.reabre) texto += ' O programa vai reabrir para usar o modo de economia do arquivo.';
+    if (r.reabre) texto += ' O programa vai reabrir para usar o Modo leve como está no arquivo.';
     if (r.extensoesFaltando) texto += ` ${plural(r.extensoesFaltando, 'extensão veio', 'extensões vieram')} na lista e falta instalar: veja a seção Extensões.`;
     return avisoCopia(texto, false, true);
   }
@@ -717,13 +726,14 @@ function cliqueConfig(b) {
   const ch = b.dataset.chave;
   if (ch === 'abrir-ao-iniciar') return acao('config:abrir-ao-iniciar', { ligado: !E.abrirAoIniciar });
   if (ch === 'bandeja') return acao('config:bandeja', { ligado: !E.bandeja });
+  if (ch === 'aviso-volta') return acao('config:aviso-volta', { ligado: !E.avisoVolta });
   if (ch === 'notificacoes') return acao('guarda:config', { notificacoes: !E.guarda.notificacoes });
-  if (ch === 'economia') {
+  if (ch === 'modo-leve') {
     const ligar = !E.economico.agora;
-    const texto = ligar ? 'Ligar a economia de memória? A imagem do jogo fica um pouco mais simples.' : 'Desligar a economia de memória? Cada conta volta a gastar mais.';
-    if (confirm(`${texto}\n\nO HuntDesk vai fechar e abrir de novo; as contas recarregam e os logins ficam guardados.`)) acao('config:economico', { ligado: ligar });
+    if (confirm(perguntaModoLeve(ligar))) acao('config:economico', { ligado: ligar });
     return;
   }
+  if (b.dataset.sozinha) return acao('config:economia-sozinha', { valor: b.dataset.sozinha });
   if (b.dataset.guardaAcao) return acao('guarda:config', { acao: b.dataset.guardaAcao });
   if (b.id === 'detalhes-memoria') { cfgUI.detalhes = !cfgUI.detalhes; return redesenharConfig(); }
   if (b.id === 'abrir-medicoes') return window.p0.abrirMedicoes();
@@ -732,9 +742,9 @@ function cliqueConfig(b) {
   if (b.id === 'nova-conta') { cfgUI.nova = !cfgUI.nova; cfgUI.erroNova = ''; redesenharConfig(); if ($('#nova-url')) $('#nova-url').focus(); return; }
   if (b.id === 'nova-adicionar') {
     cfgUI.urlNova = $('#nova-url').value.trim();
-    cfgUI.erroNova = cfgUI.urlNova ? problemaDoEndereco(cfgUI.urlNova) : '';
+    cfgUI.erroNova = cfgUI.urlNova ? problemaDoEndereco(cfgUI.urlNova) : 'Cole o endereço da página do jogo.';
     if (!cfgUI.erroNova) {
-      acao('conta:adicionar', { url: cfgUI.urlNova || E.padrao });
+      acao('conta:adicionar', { url: cfgUI.urlNova });
       cfgUI.nova = false;
       cfgUI.urlNova = '';
     }
@@ -754,6 +764,7 @@ function cliqueConfig(b) {
     if (f === 'ligar') return acao('conta:ligar', { id });
     if (f === 'desligar') return acao('conta:desligar', { id });
     if (f === 'editar') { cfgUI.editando = cfgUI.editando === id ? null : id; return redesenharConfig(); }
+    if (f === 'esquecer-usuarios') return acao('conta:esquecer-usuarios', { id });
   }
 }
 

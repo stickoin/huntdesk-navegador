@@ -1,6 +1,6 @@
 # Privacidade — HuntDesk (navegador)
 
-Última atualização: 11 de novembro de 2026.
+Última atualização: 28 de novembro de 2026.
 
 - O navegador guarda no seu computador os logins das contas e as suas configurações, em
   `%APPDATA%\HuntDesk Navegador` (na versão da Microsoft Store, numa pasta própria do Windows). Nada disso é enviado
@@ -9,6 +9,12 @@
 - Se a página de uma conta cair, o navegador anota no seu computador um registro curto (`quedas.log`, com as últimas 50
   quedas): data e hora, número da conta, motivo, memória naquele momento, versão do programa e se a economia de memória
   estava ligada. Não tem nome de conta, endereço nem dados do jogo, e não é enviado para nós.
+- Para sugerir o e-mail no campo de login, o navegador guarda nas configurações, no seu computador, os e-mails já usados em cada
+  conta (até 5); o botão Esquecer, em Configurações → Contas, apaga a lista. A senha nunca é guardada nem preenchida por ele. Nos jogos que guardam o login só enquanto a página está
+  aberta, o navegador guarda esse login, cifrado, no seu computador, para ele voltar quando você abrir o programa de novo.
+  Nada disso é enviado para nós.
+- Durante o server save do jogo que o HuntDesk acompanha, se o aviso de volta estiver ligado, o navegador pergunta ao
+  site público do jogo, uma vez por minuto e sem login, se ele já voltou. Nenhum dado seu vai nessa pergunta.
 - Para saber se há versão nova, o navegador consulta a página de versões do projeto no GitHub. A versão da Microsoft
   Store é atualizada pela própria Microsoft.
 - Nas contas do jogo que o HuntDesk acompanha fica ligada a extensão do HuntDesk, baixada da loja do Chrome ao abrir o

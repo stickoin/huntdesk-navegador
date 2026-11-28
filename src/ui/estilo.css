@@ -56,6 +56,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--gold); }
 .seta-pasta { width: 16px; text-align: center; flex: none; }
 .nome-pasta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nome-pasta .n { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.pasta .eco { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--ok-soft); color: var(--ok); font-size: 10px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+#economia .qual { opacity: .75; }
 
 /* tela: uma linha com 1 a 4 contas lado a lado */
 .tela { display: grid; grid-template-columns: auto 1fr auto; gap: 0 8px; align-items: center; padding: 6px 4px 6px 8px; margin-left: 10px;
@@ -68,6 +70,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--gold); }
 .siglas .ini { width: 22px; height: 22px; font-size: 9px; border-radius: 6px; }
 .siglas .ini::after { width: 7px; height: 7px; right: -3px; bottom: -3px; }
 .siglas .ini.off { opacity: .45; }
+/* fechada pela economia forte: o personagem caça fora do jogo */
+.ini.fora { opacity: .6; outline: 2px dashed #7cc4ff; outline-offset: 1px; }
+.ini.fora::after { display: none; }
+.fora { color: #7cc4ff; }
 .nomes { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .linha2 { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tela .dir { grid-column: 3; grid-row: 1 / span 2; }
@@ -116,6 +122,9 @@ body.sem-faixas .faixa { display: none; }
 .faixa button { padding: 0 7px; height: 18px; font-size: 11px; border-radius: 5px; background: transparent; color: var(--muted); }
 .faixa button:hover { color: var(--text); }
 .faixa button.vermelho { border-color: var(--danger); color: var(--danger); }
+/* Economia da conta (só o Ao vivo): a faixa, quando aparece, tem uma parte para cada conta. */
+.faixa .conta-ao-vivo { display: inline-flex; align-items: center; gap: 5px; }
+.faixa .conta-ao-vivo + .conta-ao-vivo { padding-left: 8px; border-left: 1px solid var(--border); }
 .caido { flex: 1; display: grid; place-items: center; text-align: center; padding: 10px; }
 .caido h3 { margin: 0 0 6px; font-size: 15px; }
 .caido p { margin: 0 0 10px; color: var(--muted); }

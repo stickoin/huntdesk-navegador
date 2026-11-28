@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, safeStorage } = require('electron');
+const jogos = require('./jogos');
 
 const JOGO_PADRAO = 'https://huntera.com.br/game';
 const MAX_POR_TELA = 4; // contas lado a lado numa tela
@@ -34,14 +35,16 @@ function padrao() {
     ],
     // Pastas (uma por jogo, por exemplo) com as telas; cada tela mostra de 1 a 4 contas lado a lado e cada conta fica
     // em uma tela só. `atual` é o que está na janela: uma tela, ou 'todas' = a pasta inteira.
-    pastas: [{ id: 'pasta1', nome: 'Minhas contas', aberta: true, telas: [{ id: 'tela1', contas: ['conta1', 'conta2'] }] }],
+    pastas: [{ id: 'pasta1', nome: 'Minhas contas', aberta: true, economia: false, telas: [{ id: 'tela1', contas: ['conta1', 'conta2'] }] }],
     atual: { pasta: 'pasta1', tela: 'tela1' },
     janela: null,
     // Guarda de memória: o que fazer quando uma conta passa do limite.
     guarda: { limiteMb: LIMITE_NORMAL, acao: 'avisar', avisoTotalMb: 0, notificacoes: true },
     abrirAoIniciar: true, // false = as contas esperam o jogador apertar Ligar
+    avisoVolta: true, // avisar quando o Huntera voltar do server save (só pergunta ao site durante a manutenção)
     bandeja: true, // true (de fábrica) = fechar a janela deixa o programa rodando, com um ícone ao lado do relógio
-    economico: false, // modo do Chrome para computador fraco: menos memória, imagem um pouco mais simples
+    economico: false, // "Modo leve do programa": modo do Chrome para computador fraco (menos memória, imagem mais simples)
+    economiaSozinha: 'nunca', // liga a Economia em todas as pastas enquanto o jogador está parado (ver ECONOMIA_SOZINHA)
     visual: { lateral: true }, // lateral aberta (false = só as siglas)
     huntdesk: null, // ligação com o app do HuntDesk (ver limparLigacao); null = o jogador ainda não abriu a janela dele
     boasVindas: true, // true = falta mostrar a tela de boas-vindas (só quem abre o programa pela primeira vez)
@@ -50,6 +53,8 @@ function padrao() {
 }
 
 const ACOES_GUARDA = ['avisar', 'recarregar'];
+// Economia sozinha: nunca, ou depois de tantos minutos sem mexer no mouse e no teclado.
+const ECONOMIA_SOZINHA = { nunca: 0, '5min': 5, '15min': 15 };
 const LIMITE_MIN = 200;
 const LIMITE_MAX = 32768;
 
@@ -148,21 +153,9 @@ function siteDe(url) {
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.hostname.replace(/^www\./, '') : ''; } catch (e) { return ''; }
 }
 
-// A extensão do HuntDesk só lê o Huntera: só as contas dele a carregam.
-const ehHuntera = (url) => /(^|\.)huntera\.com\.br$/.test(siteDe(url));
-
-// O que o endereço da página diz, sem ler nada dentro dela: 'login' (pede para entrar), 'personagem' (o Huntera saiu do
-// jogo para a escolha de personagem), 'jogo' (no jogo) ou null (não dá para dizer). No Huntera os endereços são certos
-// (conferido em 12/11: sem login, /game e /characters vão para /login). Nos outros jogos, só um pedaço do endereço
-// chamado login, signin, entrar ou parecido conta como pedido de login.
-function oQueOEnderecoDiz(url) {
-  let u;
-  try { u = new URL(url); } catch (e) { return null; }
-  if (!/^https?:$/.test(u.protocol)) return null;
-  const partes = u.pathname.toLowerCase().split('/').filter(Boolean);
-  if (ehHuntera(url)) return partes[0] === 'login' ? 'login' : partes[0] === 'characters' ? 'personagem' : partes[0] === 'game' ? 'jogo' : null;
-  return partes.some((p) => /^(login|log-in|signin|sign-in|entrar|logon)$/.test(p)) ? 'login' : 'jogo';
-}
+// O que vale para um jogo só fica em jogos.js. Ficam aqui os nomes de antes, para quem já os usa.
+const ehHuntera = (url) => (jogos.jogoDe(url) || {}).id === 'huntera';
+const oQueOEnderecoDiz = (url) => jogos.oQueOEnderecoDiz(url);
 
 function nomeValido(nome, reserva) {
   const n = typeof nome === 'string' ? nome.trim().slice(0, 40) : '';
@@ -181,6 +174,7 @@ function limparPastas(cfg, bruto) {
   const usadas = new Set();
   const pastasVistas = new Set();
   const telasVistas = new Set();
+  const economiaAntiga = new Set((Array.isArray(bruto.contas) ? bruto.contas : []).filter((c) => c && c.aoVivo === true).map((c) => c.id));
   const novoId = (prefixo, vistos) => { let n = 1; while (vistos.has(prefixo + n)) n++; vistos.add(prefixo + n); return prefixo + n; };
   cfg.pastas = [];
   for (const p of Array.isArray(bruto.pastas) ? bruto.pastas : []) {
@@ -198,9 +192,12 @@ function limparPastas(cfg, bruto) {
       }
       if (contas.length) telas.push({ id: t.id, contas });
     }
-    cfg.pastas.push({ id: p.id, nome: nomeValido(p.nome, 'Pasta'), aberta: p.aberta !== false, telas });
+    // Economia da pasta: com Ao vivo, a pasta inteira vira um Ao vivo só; sem, uma tela por vez. Quem vem da versão com a
+    // Economia por conta (17/11) fica com a da pasta ligada se alguma conta dela estava na Economia.
+    const economia = p.economia === true || (p.economia === undefined && telas.some((t) => t.contas.some((id) => economiaAntiga.has(id))));
+    cfg.pastas.push({ id: p.id, nome: nomeValido(p.nome, 'Pasta'), aberta: p.aberta !== false, economia, telas });
   }
-  if (!cfg.pastas.length) cfg.pastas.push({ id: novoId('pasta', pastasVistas), nome: 'Minhas contas', aberta: true, telas: [] });
+  if (!cfg.pastas.length) cfg.pastas.push({ id: novoId('pasta', pastasVistas), nome: 'Minhas contas', aberta: true, economia: false, telas: [] });
   const sobra = cfg.contas.filter((c) => !usadas.has(c.id));
   for (const c of sobra) cfg.pastas[0].telas.push({ id: novoId('tela', telasVistas), contas: [c.id] });
   const a = bruto.atual || {};
@@ -231,6 +228,9 @@ function limpar(bruto) {
     mudo: c.mudo === true, // som desligado só nesta conta
     cor: Number.isInteger(c.cor) && c.cor >= 0 && c.cor < CORES ? c.cor : null, // null = a cor do número da conta
     zoom: zoomValido(c.zoom), // tamanho da página só desta conta, em %
+    // E-mails ou usuários que o jogador enviou no login desta conta, para sugerir no campo (nunca a senha); até 5.
+    usuarios: (Array.isArray(c.usuarios) ? c.usuarios : []).filter((u) => typeof u === 'string' && u.trim() && u.length <= 120).slice(0, 5),
+    fora: c.fora === true && c.ligada === false, // fechada pela economia forte: o personagem caça fora; só abre com o clique do jogador
   }));
   cfg.proximaConta = Math.max(Number(bruto.proximaConta) || 0, ...cfg.contas.map((c) => numeroDoId(c.id, 'conta') + 1), 1);
   limparPastas(cfg, bruto);
@@ -240,8 +240,10 @@ function limpar(bruto) {
   // Arquivo sem esse campo é de quem já usava o programa antes das boas-vindas: não precisa delas.
   cfg.boasVindas = bruto.boasVindas === true;
   cfg.abrirAoIniciar = bruto.abrirAoIniciar !== false;
+  cfg.avisoVolta = bruto.avisoVolta !== false;
   cfg.bandeja = bruto.bandeja !== false; // ligado de fábrica; só fica desligado se a pessoa desligou
   cfg.economico = bruto.economico === true;
+  cfg.economiaSozinha = Object.hasOwn(ECONOMIA_SOZINHA, bruto.economiaSozinha) ? bruto.economiaSozinha : 'nunca';
   const v = bruto.visual || {};
   cfg.visual = { lateral: v.lateral !== false };
   cfg.huntdesk = bruto.huntdesk ? limparLigacao(bruto.huntdesk) : null;
@@ -279,4 +281,4 @@ function salvar(cfg) {
   timer = setTimeout(() => gravarAgora(cfg), 300);
 }
 
-module.exports = { carregar, salvar, gravarAgora, enderecoValido, enderecoSeguro, siteDe, ehHuntera, nomeValido, limparGuarda, limparLigacao, limparExtensoes, abrirChave, limiteDoModo, oQueOEnderecoDiz, zoomValido, zoomVizinho, JOGO_PADRAO, MAX_POR_TELA, CORES, ZOOMS, LIMITE_MIN, LIMITE_MAX };
+module.exports = { carregar, limpar, salvar, gravarAgora, enderecoValido, enderecoSeguro, siteDe, ehHuntera, nomeValido, limparGuarda, limparLigacao, limparExtensoes, abrirChave, limiteDoModo, oQueOEnderecoDiz, ECONOMIA_SOZINHA, zoomValido, zoomVizinho, JOGO_PADRAO, MAX_POR_TELA, CORES, ZOOMS, LIMITE_MIN, LIMITE_MAX };
