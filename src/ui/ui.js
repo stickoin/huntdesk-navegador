@@ -15,8 +15,8 @@ let esperandoPasta = 0; // "+ Nova pasta": quantas pastas havia, para abrir o me
 let arrastando = null; // { tipo: 'tela' | 'pasta', id } enquanto o jogador arrasta uma linha da lateral
 let ultimoClique = {}; // { tela, quando }: o clique de antes, para reconhecer dois cliques seguidos
 
-// Contas que precisam de atenção: caíram, travaram, não abriram, pediram login ou passaram do limite de memória.
-const problemas = () => E.contas.filter((c) => c.ligada && (alerta(c.id) || c.pede || ['caiu', 'travada', 'erro'].includes(c.estado)));
+// Contas que precisam de atenção: caíram, travaram, não abriram, pediram login, passaram do limite de memória ou a live parou.
+const problemas = () => E.contas.filter((c) => c.ligada && (alerta(c.id) || live(c.id) || c.pede || ['caiu', 'travada', 'erro'].includes(c.estado)));
 
 // ---------- lateral: pastas e telas ----------
 
@@ -28,6 +28,7 @@ function textoTela(cs, eco) {
   const como = ligadas.some((c) => c.estado === 'caiu') ? '<span class="ruim">uma conta caiu</span>'
     : ligadas.some((c) => c.pede) ? `<span class="atencao">${esc(textoPede(ligadas.find((c) => c.pede)))}</span>`
     : ligadas.some((c) => alerta(c.id)) ? '<span class="ruim">passou do limite</span>'
+    : ligadas.some((c) => live(c.id)) ? '<span class="atencao">a live parou</span>'
     : eco && ligadas.length && !ligadas.some((c) => c.naTela) ? '<span class="bom">por trás, gastando pouco</span>'
       : !ligadas.length ? (cs.some((c) => c.fora) ? '<span class="fora">fechada · caçando fora</span>' : 'desligada') : gb(ligadas.reduce((s, c) => s + (uso(c.id).ram || 0), 0));
   return site ? `${site} · ${como}` : como;
@@ -121,7 +122,8 @@ function celulaAoVivo(cel) {
   const cada = cs.map((c) => {
     const marca = c.estado === 'caiu' ? '<span class="estado caiu">caiu</span>'
       : c.pede ? `<span class="estado travada">${esc(textoPede(c))}</span>`
-      : alerta(c.id) ? `<span class="estado travada">${esc(textoAlerta(alerta(c.id)))}</span>` : '';
+      : alerta(c.id) ? `<span class="estado travada">${esc(textoAlerta(alerta(c.id)))}</span>`
+      : live(c.id) ? `<span class="estado travada" title="${DICA_LIVE}">${esc(textoLive(live(c.id)))}</span>` : '';
     return `<span class="conta-ao-vivo">${ini(c, 'sem', 'mini')}<b>${esc(c.nome)}</b>${marca}</span>`;
   }).join('');
   const est = AO_VIVO[E.aoVivoEstado] ? `<span class="estado ${E.aoVivoEstado === 'erro' ? 'caiu' : 'carregando'}">${AO_VIVO[E.aoVivoEstado]}</span>` : '';
@@ -139,15 +141,18 @@ function desenharCelulas() {
     if (!c) return '';
     const a = alerta(c.id);
     const caiu = c.estado === 'caiu';
+    const l = live(c.id);
+    const marcaLive = l ? `<span class="aviso atencao" title="${esc(textoLive(l))}. ${DICA_LIVE}">${esc(textoLive(l))}</span>
+         <button data-dispensar-live="${esc(c.id)}" title="Tira o aviso">Dispensar</button>` : '';
     const meio = a
       ? `<span class="aviso ${a.recarregada ? 'atencao' : 'ruim'}" title="${esc(textoAlerta(a))}">${esc(textoAlerta(a))}</span>
          <button data-dispensar="${esc(c.id)}" class="vermelho" title="Tira o aviso">Dispensar</button>`
       : c.pede ? `<span class="estado travada">${esc(textoPede(c))}</span>`
-      : `<span class="estado ${c.estado}">${ESTADOS[c.estado] || esc(c.estado)}</span>`;
+      : l ? '' : `<span class="estado ${c.estado}">${ESTADOS[c.estado] || esc(c.estado)}</span>`;
     const classes = ['celula', E.foco === c.id ? 'foco' : '', a ? (a.recarregada ? 'recarregada' : 'com-alerta') : '', caiu ? 'caiu' : ''].join(' ');
     return `<div class="${classes}" data-celula="${esc(c.id)}">
       <div class="faixa">
-        ${ini(c, 'sem', 'mini')}<b>${esc(c.nome)}</b><span class="site">${esc(c.site)}</span>${c.zoom !== 100 ? `<span class="site" title="Zoom desta conta (Ctrl 0 dentro dela volta a 100%)">${c.zoom}%</span>` : ''}${meio}
+        ${ini(c, 'sem', 'mini')}<b>${esc(c.nome)}</b><span class="site">${esc(c.site)}</span>${c.zoom !== 100 ? `<span class="site" title="Zoom desta conta (Ctrl 0 dentro dela volta a 100%)">${c.zoom}%</span>` : ''}${meio}${marcaLive}
         <span class="espaco"></span>
         <button data-conta="${esc(c.id)}" data-faz="recarregar" title="Recarrega só esta conta (F5 dentro dela faz o mesmo)">Recarregar</button>
       </div>
@@ -199,6 +204,7 @@ document.addEventListener('click', (ev) => {
   if (b.dataset.pasta) return acao('tela:ver', { pasta: b.dataset.pasta, tela: 'todas' });
   if (b.dataset.abrir) return abrirPainel(b.dataset.abrir);
   if (b.dataset.dispensar) return acao('guarda:dispensar', { id: b.dataset.dispensar });
+  if (b.dataset.dispensarLive) return acao('live:dispensar', { id: b.dataset.dispensarLive });
   if (b.dataset.conta && b.dataset.faz === 'recarregar') return acao('conta:recarregar', { id: b.dataset.conta });
   if (b.id === 'saude') {
     const ir = b.dataset.ir;

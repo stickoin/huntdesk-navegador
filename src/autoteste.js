@@ -437,6 +437,7 @@ async function telas({ acao, medidor, estado, conferir, janela, abrir, fechar, m
   acao('conta:recarregar', { id: 'conta1' });
   await espera(3);
   conferir('o zoom continua depois de recarregar', await ate(() => v1().estado === 'ok' && zoomDe('conta1') === 125, 15), String(zoomDe('conta1')));
+  conferir('recarregar não conta como queda', !v1().queda && !v1().trocando, String(v1().queda));
   await foto(janela, 'zoom', sobre().webContents);
   await noMenu("document.querySelector('[data-conta=conta1] [data-faz=zoom-normal]').click()");
   conferir('clicar no número volta a 100%', await ate(() => estado().cfg.contas[0].zoom === 100 && zoomDe('conta1') === 100, 5), String(zoomDe('conta1')));

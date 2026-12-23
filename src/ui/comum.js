@@ -59,6 +59,10 @@ function siteDe(url) {
 }
 const uso = (id) => (E && E.amostra && E.amostra.contas[id]) || {};
 const alerta = (id) => E && E.alertas && E.alertas.contas[id];
+// A live da Twitch desta conta parou com um erro (ver live.js).
+const live = (id) => E && E.lives && E.lives[id];
+const textoLive = (l) => `A live parou às ${hora(l.quando)} (erro #${l.codigo} da Twitch)`;
+const DICA_LIVE = 'Na janela da live, dentro do jogo, clique em Recarregar reprodutor. O HuntDesk não clica por você.';
 const hora = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
 // Memória perto do limite (80%) fica amarela; acima, vermelha.
@@ -90,6 +94,7 @@ function estadoDe(c, a) {
   if (c.pede) return { texto: textoPede(c), classe: c.pede === 'voltou' ? 'bom' : 'atencao', bola: 'atencao' };
   if (c.aoVivo) return { texto: 'no Ao vivo', classe: '', bola: '' };
   if (a) return a.recarregada ? { texto: 'recarregada sozinha', classe: 'atencao', bola: 'atencao' } : { texto: 'passou do limite', classe: 'ruim', bola: 'ruim' };
+  if (live(c.id)) return { texto: 'a live parou', classe: 'atencao', bola: 'atencao' };
   if (c.estado !== 'ok') return { texto: ESTADOS[c.estado] || c.estado, classe: 'atencao', bola: 'atencao' };
   return c.naTela ? { texto: 'na tela', classe: 'bom', bola: '' } : { texto: 'fora da tela', classe: '', bola: '' };
 }

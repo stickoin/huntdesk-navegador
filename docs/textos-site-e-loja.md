@@ -71,6 +71,10 @@ O HuntDesk nunca joga por você: não clica, não digita e não repete comandos.
 - Aviso ou recarga quando passa do limite
 - Freio para contas escondidas
 
+**Novidades da versão 0.10.0:** Recarregar (ou F5) devolve a memória da conta na hora, com o mesmo login. O aviso de
+memória espera 3 minutos depois de recarregar e sai sozinho quando a memória baixa. Aviso de live parada: se o player da
+Twitch der erro, a conta mostra a hora em que parou.
+
 **Novidades da versão 0.9.0:** durante o server save, a conta mostra quando o jogo deve voltar, e o programa avisa
 quando ele abrir. Painel Ao vivo do HuntDesk no lugar do jogo. O botão Economia vale para a pasta na tela; "Economia
 sozinha" e "Modo leve" ficam em Configurações → Geral. O e-mail já usado aparece como sugestão no login (a senha nunca é
@@ -117,6 +121,9 @@ uma seção "Navegador" em huntdesk.com.br/privacidade.
   Nada disso é enviado para nós.
 - Durante o server save do jogo que o HuntDesk acompanha, se o aviso de volta estiver ligado, o navegador pergunta ao
   site público do jogo, uma vez por minuto e sem login, se ele já voltou. Nenhum dado seu vai nessa pergunta.
+- Quando há uma live da Twitch aberta dentro de uma conta, o navegador verifica a cada 15 segundos se o player está
+  mostrando uma mensagem de erro, só para avisar você. Ele não lê o que você assiste nem o chat, e nada disso é gravado
+  em arquivo ou enviado.
 - Para saber se há versão nova, o navegador consulta a página de versões do projeto no GitHub. A versão da loja é
   atualizada pela própria Microsoft.
 - Os sites dos jogos que você abre têm as próprias regras de privacidade.

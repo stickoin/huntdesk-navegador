@@ -62,6 +62,8 @@ const HISTORICO = [
   [/^guarda: passou de (\d+) MB \((\d+) MB\); aviso/, (m) => `Passou do limite: ${fmt(+m[2])} de ${fmt(+m[1], 0, ' MB')}`],
   [/^freio (ligado|desligado)$/, (m) => 'Freio ' + m[1]],
   [/^aliviada/, () => 'Aliviada'],
+  [/^live: parou \(erro (\d+)\)/, (m) => `A live parou (erro #${m[1]} da Twitch)`],
+  [/^live: voltou/, () => 'A live voltou'],
 ];
 function historico(id) {
   const linhas = [];
@@ -91,6 +93,7 @@ function linhaConta(c) {
         aria-label="Nome da conta" title="Clique para trocar o nome; Enter guarda">
       <span class="nota"><span class="site">${esc(c.site)}</span> · <span class="${e.classe}">${esc(e.texto)}</span>${c.ligada ? ' · ' + ram(uso(c.id)) + (c.desde ? ' · ligada há ' + duracao(Date.now() - c.desde) : '') : ''}</span></span>
     ${a ? `<div class="aviso-caixa ${a.recarregada ? 'atencao' : 'ruim'}">${esc(textoAlerta(a))} <button data-faz="dispensar">Dispensar</button></div>` : ''}
+    ${live(c.id) ? `<div class="aviso-caixa atencao">${esc(textoLive(live(c.id)))}. ${DICA_LIVE} <button data-dispensar-live="${esc(c.id)}">Dispensar</button></div>` : ''}
     <span class="botoes">${c.ligada ? `
       <button data-faz="recarregar" title="Recarrega só esta conta (F5 dentro dela faz o mesmo)">Recarregar</button>
       <button data-faz="som" class="${c.mudo ? '' : 'ligado'}" title="Liga ou desliga o som só desta conta">Som: ${c.mudo ? 'desligado' : 'ligado'}</button>
@@ -201,7 +204,7 @@ function secaoGeral() {
       'Cada conta gasta bem menos memória e a imagem do jogo fica um pouco mais simples. Ao trocar, o HuntDesk fecha e abre de novo; as contas recarregam e os logins ficam guardados. Era o antigo botão Economia da barra de baixo, que agora liga a Economia só da pasta na tela.', 'leve'))
     + grupo('Avisos', opcao('Avisar também no Windows', 'Útil com o programa minimizado.',
       chave(E.guarda.notificacoes, 'data-chave="notificacoes"', 'Avisar também no Windows'),
-      'Aparece um aviso do Windows no canto da tela, além da marca na conta, quando uma conta: <b>caiu</b>; <b>pediu login</b> de novo ou <b>saiu do jogo</b> para a escolha de personagem; ou <b>passou do limite de memória</b>. O HuntDesk só avisa: nunca recarrega, entra ou volta ao jogo por causa disso.', 'avisos')
+      'Aparece um aviso do Windows no canto da tela, além da marca na conta, quando uma conta: <b>caiu</b>; <b>pediu login</b> de novo ou <b>saiu do jogo</b> para a escolha de personagem; <b>passou do limite de memória</b>; ou quando a <b>live da Twitch parou</b> com erro. O HuntDesk só avisa: nunca recarrega, entra ou volta ao jogo por causa disso.', 'avisos')
       + (!(E.jogosComVolta || []).length ? '' : opcao(`Avisar quando o ${esc(E.jogosComVolta.join(' ou o '))} voltar`, 'Do server save ou de uma atualização.',
       chave(E.avisoVolta, 'data-chave="aviso-volta"', 'Avisar quando o jogo voltar'),
       'Quando o jogo tira as contas para manutenção, o HuntDesk pergunta ao site dele, uma vez por minuto, se o jogo já abriu, e avisa assim que abrir. A hora que o jogo dá é só uma previsão: ele pode voltar antes ou depois. Só pergunta durante a manutenção, sem usar o seu login. Quem clica em Jogar é sempre você: o HuntDesk não entra nem volta à caçada sozinho. O aviso do Windows segue a chave de cima.', 'volta')));
@@ -297,7 +300,7 @@ function secaoMemoria() {
         `<input type="number" class="num" data-guarda="limiteMb" value="${g.limiteMb}" min="${g.min}" max="${g.max}" step="128" aria-label="Limite por conta, em MB"><span class="nota">MB</span>`)
       + opcao('Quando uma conta passar do limite', 'O programa nunca entra na conta nem volta à hunt.',
         `<div class="escolha"><button data-guarda-acao="avisar" class="${g.acao === 'avisar' ? 'aqui' : ''}">Só avisar</button><button data-guarda-acao="recarregar" class="${g.acao === 'recarregar' ? 'aqui' : ''}">Recarregar sozinho</button></div>`,
-        '<b>Só avisar:</b> a conta fica marcada em vermelho e você aperta Recarregar quando quiser. <b>Recarregar sozinho:</b> recarrega só a página daquela conta, no máximo uma vez a cada 10 min. Se o jogo pedir login depois disso, o programa espera você.', 'limite')
+        '<b>Só avisar:</b> a conta fica marcada em vermelho e você aperta Recarregar quando quiser; a marca sai sozinha quando a memória baixa. <b>Recarregar sozinho:</b> recarrega só a página daquela conta, no máximo uma vez a cada 10 min. Se o jogo pedir login depois disso, o programa espera você.', 'limite')
       + opcao('Limite do programa todo', '0 = sem limite. Aqui ele só avisa.',
         `<input type="number" class="num" data-guarda="avisoTotalMb" value="${g.avisoTotalMb}" min="0" max="${g.max}" step="512" aria-label="Limite do programa todo, em MB"><span class="nota">MB</span>`))}`;
 }
@@ -654,6 +657,7 @@ document.addEventListener('click', (ev) => {
   if (b.id && b.id.startsWith('copia-')) return cliqueCopia(b.id);
   if ((b.id && b.id.startsWith('ext-')) || b.dataset.extFaz || b.dataset.extTodas || b.dataset.extConta) return cliqueExt(b);
   if (b.dataset.dispensar) return acao('guarda:dispensar', { id: b.dataset.dispensar });
+  if (b.dataset.dispensarLive) return acao('live:dispensar', { id: b.dataset.dispensarLive });
   if (b.closest('#janela-painel')) return cliqueConfig(b);
   if (b.closest('#janela-menu')) {
     const f = b.dataset.faz;

@@ -22,6 +22,7 @@ Um navegador feito para quem joga jogos idle e de navegador com várias contas a
 - **Controle de memória:** mostra quanto cada conta gasta de memória e de processador (em **Menu ▴ → Configurações →
   Memória**). Se uma conta passar do limite
   que você escolheu, o programa **avisa** ou **recarrega só aquela página**, conforme a sua escolha.
+  Recarregar uma conta (botão ou F5) devolve a memória dela na hora, e o login continua.
 - **Freio:** conta escondida ou fora da tela gasta menos.
 - **Zoom por conta:** Ctrl + e Ctrl − aumentam ou diminuem a página só da conta em uso; Ctrl 0 volta ao normal. Também
   pelo ⋯ da tela.
@@ -30,6 +31,8 @@ Um navegador feito para quem joga jogos idle e de navegador com várias contas a
   sozinho.
 - **Aviso do server save:** durante a manutenção do jogo que o HuntDesk acompanha, a conta mostra quando ele deve
   voltar, e o programa avisa quando o jogo abrir de novo. Dá para desligar em **Menu ▴ → Configurações → Geral**.
+- **Aviso de live parada:** se o player da Twitch dentro do jogo parar com erro, a conta mostra a hora em que parou (e o
+  Windows avisa, se a chave Avisos estiver ligada). Quem recarrega o player é você: o programa não clica.
 - **Ao vivo:** nas contas do jogo que o HuntDesk acompanha, dá para ver o painel ao vivo do HuntDesk no lugar do jogo.
   O jogo continua aberto por trás.
 - **Economia:** o botão **Economia** da barra de baixo vale para a pasta que está na tela. Em **Menu ▴ → Configurações

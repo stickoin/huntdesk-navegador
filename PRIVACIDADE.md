@@ -1,6 +1,6 @@
 # Privacidade — HuntDesk (navegador)
 
-Última atualização: 28 de novembro de 2026.
+Última atualização: 23 de dezembro de 2026.
 
 - O navegador guarda no seu computador os logins das contas e as suas configurações, em
   `%APPDATA%\HuntDesk Navegador` (na versão da Microsoft Store, numa pasta própria do Windows). Nada disso é enviado
@@ -15,6 +15,9 @@
   Nada disso é enviado para nós.
 - Durante o server save do jogo que o HuntDesk acompanha, se o aviso de volta estiver ligado, o navegador pergunta ao
   site público do jogo, uma vez por minuto e sem login, se ele já voltou. Nenhum dado seu vai nessa pergunta.
+- Quando há uma live da Twitch aberta dentro de uma conta, o navegador verifica a cada 15 segundos se o player está
+  mostrando uma mensagem de erro, só para avisar você. Ele não lê o que você assiste nem o chat, e nada disso é gravado
+  em arquivo ou enviado.
 - Para saber se há versão nova, o navegador consulta a página de versões do projeto no GitHub. A versão da Microsoft
   Store é atualizada pela própria Microsoft.
 - Nas contas do jogo que o HuntDesk acompanha fica ligada a extensão do HuntDesk, baixada da loja do Chrome ao abrir o

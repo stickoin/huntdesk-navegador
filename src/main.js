@@ -9,7 +9,9 @@ const path = require('node:path');
 const { app, BrowserWindow, WebContentsView, Menu, Notification, Tray, dialog, ipcMain, nativeImage, nativeTheme, net, powerMonitor, safeStorage, session, shell } = require('electron');
 const { Medidor, apagarPastaAntiga } = require('./medidor');
 const quedas = require('./quedas');
+const { recarregarLimpo } = require('./recarregar');
 const { Guarda } = require('./guarda');
+const { VigiaLive, lerLive } = require('./live');
 const { Atualizador } = require('./atualizador');
 const { Extensao, ID: ID_EXTENSAO } = require('./extensao');
 const { Extensoes } = require('./extensoes');
@@ -71,6 +73,7 @@ const sessoesVigiadas = new Set(); // cofres de conta que já bloqueiam download
 let win = null;
 let medidor = null;
 let guarda = null;
+let lives = null; // aviso de live parada (ver live.js)
 let atualizador = null;
 let extensao = null; // extensão do HuntDesk nas contas (fora dos testes)
 let terceiros = null; // extensões de terceiros que o jogador instalou (ver extensoes.js)
@@ -176,6 +179,7 @@ function ligarConta(c) {
   wc.on('unresponsive', () => mudarEstado(c.id, 'travada'));
   wc.on('responsive', () => mudarEstado(c.id, 'ok'));
   wc.on('render-process-gone', (e, d) => {
+    if (v.trocando) return; // recarregar encerra o processo velho de propósito (recarregar.js): não é queda
     v.queda = d.reason;
     mudarEstado(c.id, 'caiu', d.reason);
     // Ao fechar o programa ou desligar a conta a página também acaba, mas isso não é queda.
@@ -450,10 +454,19 @@ async function conferirVolta(status) {
   vt.timer = setTimeout(() => conferirVolta(status), MINUTO_VOLTA);
 }
 
+// Só lê se o player da Twitch de cada conta está mostrando um erro. Se a conta fechou durante a leitura, não vale.
+function conferirLives() {
+  for (const [id, v] of vivas) {
+    if (v.estado === 'caiu' || v.trocando) { lives.esquecer(id); continue; }
+    lerLive(v.view.webContents).then((leitura) => { if (vivas.get(id) === v && conta(id)) lives.anotar(id, conta(id).nome, leitura); });
+  }
+}
+
 function desligarConta(id) {
   const v = vivas.get(id);
   if (!v) return;
   guarda.esquecer(id);
+  lives.esquecer(id);
   if (v.presa) win.contentView.removeChildView(v.view);
   vivas.delete(id);
   // Fecha a página e devolve a memória ao Windows; no site que guarda o login só na aba, guarda antes (até 1,5 s).
@@ -1251,8 +1264,9 @@ const ACOES = {
     const v = vivas.get(id);
     if (!v) return;
     medidor.evento(id, 'recarregada pelo jogador');
-    guarda.esquecer(id);
-    v.view.webContents.reload();
+    guarda.recarregada(id);
+    lives.esquecer(id);
+    recarregarLimpo(v);
   },
   'conta:som': ({ id, ligado }) => {
     const c = conta(id);
@@ -1299,6 +1313,7 @@ const ACOES = {
     medidor.evento('guarda', `limite ${cfg.guarda.limiteMb} MB, ${cfg.guarda.acao === 'recarregar' ? 'recarrega sozinha' : 'só avisa'}, total ${cfg.guarda.avisoTotalMb || 'sem limite'}`);
   },
   'guarda:dispensar': ({ id }) => guarda.dispensar(id),
+  'live:dispensar': ({ id }) => lives.dispensar(id),
   'config:abrir-ao-iniciar': ({ ligado }) => { cfg.abrirAoIniciar = !!ligado; },
   'config:bandeja': ({ ligado }) => { cfg.bandeja = !!ligado; ajustarBandeja(); },
   'config:aviso-volta': ({ ligado }) => {
@@ -1370,6 +1385,7 @@ function enviarEstado() {
     sobre: { versao: app.getVersion(), chrome: process.versions.chrome, pasta: app.getPath('userData') },
     atualizacao: atualizador ? atualizador.estado : null,
     alertas: guarda.resumo(),
+    lives: lives.resumo(),
     abrirAoIniciar: cfg.abrirAoIniciar,
     bandeja: cfg.bandeja,
     avisoVolta: cfg.avisoVolta,
@@ -1535,10 +1551,12 @@ function criarJanela() {
   };
   guarda = new Guarda({
     config: () => cfg,
-    recarregar: (id) => { const v = vivas.get(id); if (v) v.view.webContents.reload(); },
+    recarregar: (id) => { const v = vivas.get(id); if (v) recarregarLimpo(v); },
+    ...(TESTE ? { folga: 15000 } : {}), // no autoteste a memória sobe depressa: não dá para esperar os 3 min
     notificar,
     evento: (id, nota) => medidor.evento(id, nota),
   });
+  lives = new VigiaLive({ notificar, evento: (id, nota) => medidor.evento(id, nota), aoMudar: enviarEstado });
   ligacao = new LigarLeitura({ origem: () => origemApp, atual: () => (cfg.huntdesk && cfg.huntdesk.cloud) || null, perguntar: perguntarLigacao,
     aplicar: aplicarLigacao, buscar: (...a) => net.fetch(...a), evento: (nota) => medidor.evento('programa', nota) });
   // Nos testes as contas abrem a página de teste, sem extensão e sem internet.
@@ -1569,6 +1587,7 @@ function criarJanela() {
   win.on('restore', () => medidor.evento('janela', 'restaurada'));
   setInterval(() => { conferirParado(); conferirFechar(); }, TESTE ? 500 : 15000);
   setInterval(conferirLogins, TESTE ? 500 : 4000);
+  setInterval(conferirLives, 15000);
   setInterval(() => { for (const [id, v] of vivas) if (comSessao(conta(id))) guardarSessao(id, v.view.webContents); }, SESSAO_A_CADA);
   win.webContents.on('did-finish-load', enviarEstado);
   win.webContents.on('before-input-event', (e, input) => atalho(e, input, null));
